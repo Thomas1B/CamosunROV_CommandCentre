@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWi
 from command_center_py.config import (APP_VERSION, RATE_HZ, GAIN_STEPS, DEFAULT_GAIN_INDEX, TILT_MIN,
                         TILT_MAX, TILT_STEP, ARM_HOLD_S, ZERO_HOLD_S, ZERO_CLEAR_HOLD_S, MARK_REPEAT_S, REQUIRE_LINK_TO_ARM,
                         RECOVER_PULSE_S, RECOVER_TIMEOUT_S,
-                        THRUSTERS, LOSS_PRINT_S, VIDEO_PORT, VIDEO_STALE_S, DEMO_SIM_PAD, RECORDINGS_DIR,
+                        THRUSTERS, LOSS_PRINT_S, VIDEO_PORT, VIDEO_STALE_S, AUTO_RECORD, DEMO_SIM_PAD, RECORDINGS_DIR,
                         INTERNAL_TEMP_WARN_C, INTERNAL_TEMP_CLEAR_C)
 from command_center_py.logs import filenames
 from command_center_py.controller.profiles import NONE as cp_NONE, CalibratedPad, load_all as cp_load_all
@@ -136,6 +136,7 @@ class ConsoleWindow(QMainWindow):
         self._video_id = 0
         self._video_last_new = 0.0
         self._video_was_live = False
+        self._auto_rec_done = False          # AUTO_RECORD: True once it has started REC this session
         if demo:
             self.video.set_video(None, False, "demo mode - no camera")
         else:
@@ -1240,6 +1241,10 @@ class ConsoleWindow(QMainWindow):
         if self.video_rx.recording()["state"] != "off":
             self._stop_recording()
             return
+        self._start_recording()
+
+    def _start_recording(self, auto=False):
+        """Start recording the camera stream (REC button, or AUTO_RECORD when video first arrives)."""
         start = datetime.now()
         # vehicle name first, then the start time: recordings/ROV-01_2026-11-01_22-36-54.mkv
         path = RECORDINGS_DIR / f"{filenames.stem(self.vehicle, start)}.mkv"
@@ -1250,7 +1255,8 @@ class ConsoleWindow(QMainWindow):
             return
         if self.video_rx.start_recording(path):
             self._rec_logged = None
-            self.log("REC", f"Recording requested — starts at the next key frame → recordings/{path.name}", DANGER)
+            how = "Auto-recording" if auto else "Recording requested"
+            self.log("REC", f"{how} — starts at the next key frame → recordings/{path.name}", DANGER)
 
     def _stop_recording(self, why=""):
         rec = self.video_rx.recording()
@@ -1324,6 +1330,12 @@ class ConsoleWindow(QMainWindow):
         live = img is not None and now - self._video_last_new < VIDEO_STALE_S
         if live and not self._video_was_live:
             self.log("VIDEO", f"Camera stream {status}", ACCENT)
+            # AUTO_RECORD: first live video of this session starts REC (only once, and only if
+            # REC isn't already on). After that REC is the pilot's: stopping it isn't undone.
+            if AUTO_RECORD and not self._auto_rec_done:
+                self._auto_rec_done = True
+                if self.video_rx.recording()["state"] == "off":
+                    self._start_recording(auto=True)
         elif self._video_was_live and not live:
             self.log("VIDEO", "Camera stream lost", WARN)
         self._video_was_live = live
