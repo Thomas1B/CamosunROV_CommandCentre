@@ -4,8 +4,8 @@ import os
 import sys
 from pathlib import Path
 
-APP_VERSION = "2.0.0"
-APP_BUILD = "2026-11-24"   # build date, YYYY-MM-DD, shown on the main menu and ABOUT
+APP_VERSION = "2.0.1"
+APP_BUILD = "2026-11-30"   # build date, YYYY-MM-DD, shown on the main menu and ABOUT
 
 # Main menu ABOUT card
 REPO_URL = "https://github.com/Thomas1B/CamosunROV_CommandCentre"
