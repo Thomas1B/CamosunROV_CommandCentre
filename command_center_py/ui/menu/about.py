@@ -149,6 +149,21 @@ class AboutCard(Card):
             g.setColumnStretch(1, 1)
             v.addLayout(g)
 
+        # links (repo and releases), before the specs
+        head = lab("LINKS", z(9), MUTED)
+        head.setContentsMargins(0, z(12), 0, z(2))
+        v.addWidget(head)
+        for url, text in (("https://elexprep.wixsite.com/camosunrov", "CamosunROV - Team Website"),
+                          (f"{REPO_URL}/releases", "Releases"),
+                          (REPO_URL, "Source Code")):
+            link = QLabel(f'<a href="{url}" style="color:{ACCENT}; text-decoration:none">{text}</a>')
+            link.setFont(lab("", z(11)).font())
+            link.setOpenExternalLinks(True)                  # opens in the default browser
+            link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+            link.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            link.setStyleSheet("background: transparent;")
+            v.addWidget(link)
+
         section("SYSTEM SPECS", SYSTEM)
         libs = [(name, f"{_version(pkg) or '—'}  ·  {lic}") for name, pkg, lic in LIBRARIES]
         section("SOFTWARE AND LICENCES", [("Python", platform.python_version())] + libs)
@@ -172,19 +187,6 @@ class AboutCard(Card):
         self.data_note = lab("Vehicle and controller profiles, logs and recordings", z(10), LABEL)
         self.data_note.setWordWrap(True)
         v.addWidget(self.data_note)
-
-        # links, then the licence
-        head = lab("LINKS", z(9), MUTED)
-        head.setContentsMargins(0, z(12), 0, z(2))
-        v.addWidget(head)
-        for url, text in ((REPO_URL, REPO_URL), (f"{REPO_URL}/releases", "Releases (download CamosunROV.zip)")):
-            link = QLabel(f'<a href="{url}" style="color:{ACCENT}; text-decoration:none">{text}</a>')
-            link.setFont(lab("", z(11)).font())
-            link.setOpenExternalLinks(True)                  # opens in the default browser
-            link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-            link.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            link.setStyleSheet("background: transparent;")
-            v.addWidget(link)
 
         head = lab("LICENCE", z(9), MUTED)
         head.setContentsMargins(0, z(12), 0, z(2))
