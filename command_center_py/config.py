@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.1.0"
 APP_BUILD = "2026-11-30"   # build date, YYYY-MM-DD, shown on the main menu and ABOUT
 
 # Main menu ABOUT card
