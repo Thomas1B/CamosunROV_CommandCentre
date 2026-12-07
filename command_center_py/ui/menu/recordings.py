@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
-from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QSizePolicy,
+from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QSizePolicy,
                                QSlider, QVBoxLayout, QWidget)
 
 from command_center_py.config import RECORDINGS_DIR
@@ -27,6 +27,7 @@ class RecordingsCard(Card):
     Left: the recordings (start time, file name). Middle: the built-in
     player (PyAV, see video/player.py) with play / pause, -3 / -1 / +1 / +3 s and a seek bar.
     Right: every event logged while that file was recording (from logs/); click one to jump.
+    While the video plays, each event lights up (green) from its time until MARK_GLOW_S after it.
     Footer: OPEN FOLDER, SAVE FRAME... (PNG of the frame on screen), EXPORT... (the video as .mp4,
     or its events as .xlsx / .csv), DELETE (click twice), CLOSE.
     Keys: Space play / pause, Left / Right -3 / +3 s (with Shift -1 / +1 s), Up / Down another
@@ -37,6 +38,7 @@ class RecordingsCard(Card):
     MIN_W, MIN_H = 960, 520
     STEP_S = 3.0          # ◀◀ / ▶▶, ← / →
     FINE_S = 1.0          # ◀ / ▶, Shift+← / →
+    MARK_GLOW_S = 3.0     # an event is highlighted from its video time until this long after it
 
     def __init__(self, on_close):
         z = lambda v: round(v * CONSOLE_FONT_SCALE)          # same sizes as VIEW LOGS
@@ -105,6 +107,9 @@ class RecordingsCard(Card):
         self.marks_list.setWordWrap(True)
         self.marks_list.setStyleSheet(list_css)
         self.marks_list.itemClicked.connect(self._jump_to_mark)
+        # the highlight follows the video (_light_marks), so more than one row can be lit at once
+        self.marks_list.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+        self._lit = set()                         # rows lit last tick
         right.addWidget(self.marks_list, 1)
         self.marks_hint = lab("Click an event to jump to it.", z(10), MUTED)
         self.marks_hint.setWordWrap(True)
@@ -191,6 +196,7 @@ class RecordingsCard(Card):
         r = self.current()
         self.player.close()
         self.marks_list.clear()
+        self._lit = set()
         has = r is not None
         for b in (self.back_btn, self.back1_btn, self.play_btn, self.fwd1_btn, self.fwd_btn, self.frame_btn,
                   self.export_btn, self.del_btn):
@@ -248,9 +254,24 @@ class RecordingsCard(Card):
             self.seek.setValue(int(round(pos * 10)))
             self.seek.blockSignals(False)
         self.time_lbl.setText(f"{clock(pos)} / {clock(length) if length else '--:--'}")
+        self._light_marks(pos)
         text = "⏸ PAUSE" if playing else "▶ PLAY"
         if self.play_btn.text() != text:
             self.play_btn.setText(text)
+
+    def _light_marks(self, pos):
+        """Highlight the events whose video time is within MARK_GLOW_S before pos (play, seek or
+        step alike). A row that just lit up is scrolled into view; rows only change when needed."""
+        lit = {i for i, (t, *_rest) in enumerate(self.marks) if t <= pos < t + self.MARK_GLOW_S}
+        shown = {self.marks_list.row(it) for it in self.marks_list.selectedItems()}
+        if lit != shown:                          # (a click can change the selection too)
+            for i in range(self.marks_list.count()):
+                self.marks_list.item(i).setSelected(i in lit)
+        new = lit - self._lit
+        if new:
+            self.marks_list.scrollToItem(self.marks_list.item(min(new)),
+                                         QAbstractItemView.ScrollHint.EnsureVisible)
+        self._lit = lit
 
     def _say(self, color, text):
         self.status.setStyleSheet(f"color: {color}; background: transparent;")
