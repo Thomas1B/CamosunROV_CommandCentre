@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QListWidget, QListWidgetItem, QSplit
 
 from command_center_py.config import LOGS_DIR
 from command_center_py.logs.event_log import EVENT_COLS, MARK_COLS, list_logs
-from command_center_py.ui.console.exit_log_dialog import export_session, log_table
+from command_center_py.ui.console.exit_log_dialog import export_session, log_table, readings_tab
 from command_center_py.ui.menu.cards import Card, RED_BORDER, ResizeGrip, SOFT, button
 from command_center_py.ui.theme import (ACCENT, BORDER, BORDER2, BRIGHT, CONSOLE_FONT_SCALE, DANGER, GRID,
                                         HEAD, LABEL, MUTED, PANEL, WARN, WELL, lab, mono)
@@ -170,11 +170,12 @@ class LogsCard(Card):
         if lg.error:
             self.info.setText(lg.error)
             return
-        rows, marks = lg.rows, lg.marks()
+        rows, marks, readings = lg.rows, lg.marks(), lg.readings
         utc = f"  ·  UTC {rows[0]['utc_time'][:19]} → {rows[-1]['utc_time'][11:19]}" if rows else ""
         self.info.setText(f"logs/{lg.path.name}\n{lg.vehicle}  ·  length {lg.duration()}{utc}")
         self.tabs.addTab(log_table(marks, MARK_COLS, self._z), f"OPERATOR MARKS ({len(marks)})")
         self.tabs.addTab(log_table(rows, EVENT_COLS, self._z), f"ALL EVENTS ({len(rows)})")
+        self.tabs.addTab(readings_tab(readings, self._z), f"READINGS ({len(readings)})")
         self.tabs.setCurrentIndex(0 if marks else 1)
 
     def step(self, d):

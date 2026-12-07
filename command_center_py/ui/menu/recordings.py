@@ -2,6 +2,7 @@
 
 Also the video view and seek bar it uses (VideoView, SeekBar)."""
 
+import bisect
 import threading
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from command_center_py.ui.theme import (ACCENT, BORDER, BORDER2, BRIGHT, CONSOLE
                                         HEAD, LABEL, MUTED, WARN, WELL, lab, mono)
 from command_center_py.video.player import VideoPlayer
 from command_center_py.video.recordings import (clock, events_for, export_events, export_mp4,
-                                                list_recordings)
+                                                list_recordings, readings_for)
 
 
 class RecordingsCard(Card):
@@ -28,6 +29,7 @@ class RecordingsCard(Card):
     player (PyAV, see video/player.py) with play / pause, -3 / -1 / +1 / +3 s and a seek bar.
     Right: every event logged while that file was recording (from logs/); click one to jump.
     While the video plays, each event lights up (green) from its time until MARK_GLOW_S after it.
+    Under the video: the sensor readings at that moment (DATA rows logged every TELEM_LOG_S).
     Footer: OPEN FOLDER, SAVE FRAME... (PNG of the frame on screen), EXPORT... (the video as .mp4,
     or its events as .xlsx / .csv), DELETE (click twice), CLOSE.
     Keys: Space play / pause, Left / Right -3 / +3 s (with Shift -1 / +1 s), Up / Down another
@@ -95,6 +97,12 @@ class RecordingsCard(Card):
         ctl.addWidget(self.seek, 1)
         ctl.addWidget(self.time_lbl)
         mid.addLayout(ctl)
+        # sensor readings at the current video time (readings_for: the 1 s DATA rows)
+        self.readout = lab("", z(11), SOFT)
+        self.readout.setFont(mono(z(11)))
+        self.readout.setWordWrap(True)
+        mid.addWidget(self.readout)
+        self.readings, self._read_t = [], []
         h.addLayout(mid, 1)
 
         right = QVBoxLayout()
@@ -197,6 +205,8 @@ class RecordingsCard(Card):
         self.player.close()
         self.marks_list.clear()
         self._lit = set()
+        self.readings, self._read_t = [], []
+        self.readout.setText("")
         has = r is not None
         for b in (self.back_btn, self.back1_btn, self.play_btn, self.fwd1_btn, self.fwd_btn, self.frame_btn,
                   self.export_btn, self.del_btn):
@@ -220,6 +230,8 @@ class RecordingsCard(Card):
             self.marks_list.addItem(it)
         self.marks_hint.setText("Click an event to jump to it." if self.marks
                                 else "No events were logged while this was recording.")
+        self.readings = readings_for(r)
+        self._read_t = [t for t, _ in self.readings]
         self.seek.setRange(0, int(round((r.length or 0) * 10)))
         self.seek.setValue(0)
         self.view.set_image(None, "Loading…")
@@ -255,9 +267,27 @@ class RecordingsCard(Card):
             self.seek.blockSignals(False)
         self.time_lbl.setText(f"{clock(pos)} / {clock(length) if length else '--:--'}")
         self._light_marks(pos)
+        self._show_reading(pos)
         text = "⏸ PAUSE" if playing else "▶ PLAY"
         if self.play_btn.text() != text:
             self.play_btn.setText(text)
+
+    def _show_reading(self, pos):
+        """Readout under the video: the latest DATA row at or before pos. A row more than 3 s
+        old means no readings then (link down), so the values show as --."""
+        if not self.readings:
+            text = "No sensor readings for this recording (saved from v2.2.0 on)."
+        else:
+            i = bisect.bisect_right(self._read_t, pos) - 1
+            r = self.readings[i][1] if i >= 0 and pos - self._read_t[i] <= 3.0 else {}
+            f = lambda k, fmt: "--" if r.get(k) is None else format(r[k], fmt)
+            hdg = "--" if r.get("heading_deg") is None else f"{r['heading_deg']:03.0f}° {r.get('heading_cardinal', '')}".strip()
+            text = (f"DEPTH {f('depth_m', '.1f')} m  ·  PRESSURE {f('pressure_kpa', '.1f')} kPa  ·  "
+                    f"WATER {f('water_temp_c', '.1f')} °C  ·  INTERNAL {f('internal_temp_c', '.1f')} °C\n"
+                    f"HEADING {hdg}  ·  ROLL {f('roll_deg', '+.1f')}°  ·  PITCH {f('pitch_deg', '+.1f')}°  ·  "
+                    f"BATTERY {f('battery_v', '.2f')} V")
+        if self.readout.text() != text:
+            self.readout.setText(text)
 
     def _light_marks(self, pos):
         """Highlight the events whose video time is within MARK_GLOW_S before pos (play, seek or

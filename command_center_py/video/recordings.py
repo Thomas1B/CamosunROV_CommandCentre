@@ -4,6 +4,8 @@
     events_for(recording)    every event logged while that file was recording, from logs/*.csv
                              (the "video_time" / "video_file" columns written by the console)
     event_rows(recording)    the same events as full log rows (all columns), for EXPORT
+    readings_for(recording)  the sensor readings (DATA rows, every TELEM_LOG_S) logged while it
+                             was recording, for the readout under the video
     export_mp4(rec, path)    copy the video into an .mp4 (no re-encoding; see below)
     export_events(rec, path) the recording's events as .csv or .xlsx, with video times
 """
@@ -126,7 +128,7 @@ def event_rows(recording):
         try:
             with open(log, newline="", encoding="utf-8-sig") as f:
                 for n, r in enumerate(csv.DictReader(f)):
-                    if r.get("video_file") != name:
+                    if r.get("video_file") != name or r.get("tag") == "DATA":   # events only
                         continue
                     t = parse_clock(r.get("video_time", ""))
                     if t is None:
@@ -218,7 +220,7 @@ def events_for(recording):
         try:
             with open(log, newline="", encoding="utf-8-sig") as f:
                 for n, r in enumerate(csv.DictReader(f)):
-                    if r.get("video_file") != name:
+                    if r.get("video_file") != name or r.get("tag") == "DATA":   # events only
                         continue
                     t = parse_clock(r.get("video_time", ""))
                     if t is None:
@@ -230,4 +232,35 @@ def events_for(recording):
             continue
     out.sort()                                  # by video time, then log time, then file order
     return [(t, local[11:19], tag, text) for t, local, _, tag, text in out]
+
+
+def readings_for(recording):
+    """[(seconds, row)] for every DATA row (sensor readings) logged while this file was
+    recording, by video time. Numbers are converted back to numbers; empty values are None.
+    Empty for recordings made before readings were logged (v2.2.0)."""
+    num = ("depth_m", "rel_depth_m", "pressure_kpa", "water_temp_c", "internal_temp_c",
+           "roll_deg", "pitch_deg", "yaw_deg", "heading_deg", "battery_v")
+    out = []
+    if not LOGS_DIR.is_dir():
+        return out
+    name = recording.path.name
+    for log in LOGS_DIR.glob("*.csv"):
+        try:
+            with open(log, newline="", encoding="utf-8-sig") as f:
+                for n, r in enumerate(csv.DictReader(f)):
+                    if r.get("tag") != "DATA" or r.get("video_file") != name:
+                        continue
+                    t = parse_clock(r.get("video_time", ""))
+                    if t is None:
+                        continue
+                    for k in num:
+                        try:
+                            r[k] = float(r[k]) if r.get(k) not in (None, "") else None
+                        except ValueError:
+                            r[k] = None
+                    out.append((t, r.get("local_time", ""), n, r))
+        except (OSError, csv.Error, UnicodeDecodeError, ValueError):
+            continue
+    out.sort(key=lambda x: x[:3])
+    return [(t, r) for t, _, _, r in out]
 

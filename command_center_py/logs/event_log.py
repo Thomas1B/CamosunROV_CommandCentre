@@ -11,10 +11,14 @@ Columns, one row per event, SI units:
     utc_time          2026-11-01 06:44:18.123
     tag               SYS, CFG, LINK, MARK, ...  (same as the on-screen log)
     message           the on-screen text
-    depth_m ... leak  telemetry snapshot - only filled on MARK (operator mark) rows,
-                      empty where the value was not available (sensor faulted, link down)
+    depth_m ... leak  telemetry snapshot - filled on MARK (operator mark) rows and on DATA
+                      rows, empty where the value was not available (sensor faulted, link down)
     video_time        mm:ss into the camera recording, and its file name, on every row
     video_file        logged while REC was on (empty otherwise)
+
+DATA rows: the sensor readings, saved every TELEM_LOG_S (config.py) while telemetry is
+coming in, with an empty message. They are kept apart from the events in memory (`readings`,
+not `rows`), so the event tables, operator marks and VIEW RECORDINGS events never show them.
 
 Each row is written straight to disk (flushed), so the file is complete up to the last
 event even if the program or laptop crashes.
@@ -40,6 +44,8 @@ LABELS = {"local_time": "Local time", "utc_offset": "UTC offset", "utc_time": "U
           "leak": "Leak", "video_time": "Video time", "video_file": "Video file"}
 EVENT_COLS = ["local_time", "utc_time", "tag", "message"]
 MARK_COLS = ["local_time", "utc_time"] + SNAPSHOT_FIELDS
+READING_COLS = MARK_COLS                   # DATA rows: the same columns as an operator mark
+DATA_TAG = "DATA"                          # tag of the TELEM_LOG_S sensor-reading rows
 
 
 def _offset(dt):
@@ -59,7 +65,8 @@ class EventLogFile:
 
     def __init__(self, vehicle):
         self.vehicle = vehicle or "ROV"
-        self.rows = []          # every row also kept in memory: exit preview and exports
+        self.rows = []          # every event row also kept in memory: exit preview and exports
+        self.readings = []      # DATA rows (sensor readings), kept apart from the events
         self.path = None
         self.error = None
         self._f = None
@@ -88,7 +95,7 @@ class EventLogFile:
                "utc_time": _stamp(when_utc.astimezone(timezone.utc)), "tag": tag, "message": msg}
         for k, v in (snapshot or {}).items():
             row[k] = "" if v is None else v
-        self.rows.append(row)
+        (self.readings if tag == DATA_TAG else self.rows).append(row)
         if self._f is None:
             return
         try:
@@ -121,16 +128,19 @@ class EventLogFile:
             return f"Could not delete {self.path.name} — {e}"
 
 
-def export_csv(rows, path):
-    """Same columns as the session file."""
+def export_csv(rows, path, readings=None):
+    """Same columns as the session file. readings: DATA rows, merged back in by time."""
+    if readings:
+        rows = sorted(list(rows) + list(readings), key=lambda r: r.get("utc_time", ""))
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
 
 
-def export_xlsx(rows, path, vehicle="", mark_cols=None, event_cols=None, title=None):
-    """Excel workbook: a 'Marks' sheet (one column per telemetry value) and an 'Events' sheet.
+def export_xlsx(rows, path, vehicle="", mark_cols=None, event_cols=None, title=None, readings=None):
+    """Excel workbook: a 'Marks' sheet (one column per telemetry value) and an 'Events' sheet,
+    plus a 'Readings' sheet when there are DATA rows (readings).
     Times are real Excel date-times, numbers are numbers. Needs openpyxl.
     mark_cols / event_cols / title: override the columns and title (VIEW RECORDINGS export
     puts the video time first)."""
@@ -149,8 +159,10 @@ def export_xlsx(rows, path, vehicle="", mark_cols=None, event_cols=None, title=N
     centre, left = Alignment(horizontal="center", vertical="center"), Alignment(horizontal="left", vertical="center")
     mark_cols = mark_cols or MARK_COLS
     event_cols = event_cols or ["local_time", "utc_offset", "utc_time", "tag", "message"]
-    for sheet, cols, data in (("Marks", mark_cols, [r for r in rows if r.get("tag") == "MARK"]),
-                              ("Events", event_cols, rows)):
+    sheets = [("Marks", mark_cols, [r for r in rows if r.get("tag") == "MARK"]), ("Events", event_cols, rows)]
+    if readings:
+        sheets.append(("Readings", mark_cols, readings))
+    for sheet, cols, data in sheets:
         ws = wb.active if sheet == "Marks" else wb.create_sheet(sheet)
         ws.title = sheet
         ws.append([LABELS[c] for c in cols])
@@ -189,7 +201,8 @@ class SavedLog:
     def __init__(self, path):
         self.path = path
         self.started, self.vehicle, _ = filenames.parse(path.stem)
-        self.rows = []
+        self.rows = []          # events
+        self.readings = []      # DATA rows (sensor readings, every TELEM_LOG_S)
         self.error = None
         try:
             with open(path, newline="", encoding="utf-8-sig") as f:
@@ -201,7 +214,7 @@ class SavedLog:
                                 r[k] = float(v)
                             except ValueError:
                                 pass
-                    self.rows.append(r)
+                    (self.readings if r.get("tag") == DATA_TAG else self.rows).append(r)
         except (OSError, csv.Error, UnicodeDecodeError) as e:
             self.error = f"Could not read {path.name} — {e}"
 
@@ -209,10 +222,11 @@ class SavedLog:
         return [r for r in self.rows if r.get("tag") == "MARK"]
 
     def duration(self):
-        """Session length as H:MM:SS, from the first and last row, or '--'."""
+        """Session length as H:MM:SS, from the first and last row (events or readings), or '--'."""
         try:
-            a = datetime.strptime(self.rows[0]["local_time"], "%Y-%m-%d %H:%M:%S.%f")
-            b = datetime.strptime(self.rows[-1]["local_time"], "%Y-%m-%d %H:%M:%S.%f")
+            times = [r["local_time"] for r in (self.rows[:1] + self.rows[-1:] + self.readings[:1] + self.readings[-1:])]
+            a = datetime.strptime(min(times), "%Y-%m-%d %H:%M:%S.%f")
+            b = datetime.strptime(max(times), "%Y-%m-%d %H:%M:%S.%f")
         except (IndexError, KeyError, ValueError):
             return "--"
         secs = max(0, round((b - a).total_seconds()))

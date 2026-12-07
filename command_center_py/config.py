@@ -53,6 +53,8 @@ ZERO_HOLD_S = 5.0        # hold CROSS / A (or the ZERO chip) this long to zero d
                          # during the hold are averaged and used as the zero (display only, see ui/console/main_window.py)
 ZERO_CLEAR_HOLD_S = 1.0  # hold CROSS / A this long to clear the zero (a click on REL clears at once)
 MARK_REPEAT_S = 1.0      # SQUARE / X held: one more operator mark every this many seconds
+TELEM_LOG_S = 1.0        # while telemetry is coming in, save the sensor readings to the session log
+                         # this often, as "DATA" rows (VIEW LOGS > READINGS, VIEW RECORDINGS readout)
 LINK_TIMEOUT_S = 1.0
 # Bar30 reference values - defaults for the CONNECT dialog (same as the STM32 firmware #defines).
 # The console sends them to the Pi, which passes them to the STM32. See vehicle/reference.py.

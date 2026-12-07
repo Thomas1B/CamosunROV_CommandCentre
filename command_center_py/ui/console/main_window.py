@@ -21,12 +21,13 @@ from command_center_py.config import (APP_VERSION, RATE_HZ, GAIN_STEPS, DEFAULT_
                         TILT_MAX, TILT_STEP, ARM_HOLD_S, ZERO_HOLD_S, ZERO_CLEAR_HOLD_S, MARK_REPEAT_S, REQUIRE_LINK_TO_ARM,
                         RECOVER_PULSE_S, RECOVER_TIMEOUT_S,
                         THRUSTERS, LOSS_PRINT_S, VIDEO_PORT, VIDEO_STALE_S, AUTO_RECORD, DEMO_SIM_PAD, RECORDINGS_DIR,
+                        TELEM_LOG_S,
                         INTERNAL_TEMP_WARN_C, INTERNAL_TEMP_CLEAR_C)
 from command_center_py.logs import filenames
 from command_center_py.controller.profiles import NONE as cp_NONE, CalibratedPad, load_all as cp_load_all
 from command_center_py.vehicle.link import DemoLink
 from command_center_py.controller.demo_pad import DemoPad
-from command_center_py.logs.event_log import EventLogFile
+from command_center_py.logs.event_log import DATA_TAG, EventLogFile
 from command_center_py.ui.console.exit_log_dialog import ExitLogDialog
 from command_center_py.ui.console.exit_recording_dialog import ExitRecordingDialog
 from command_center_py.vehicle.mixer import mix
@@ -111,6 +112,7 @@ class ConsoleWindow(QMainWindow):
         self.repeat_at = {}
         self.was_connected = False
         self.was_linked = False
+        self.next_reading = 0.0              # monotonic time of the next DATA row (TELEM_LOG_S)
         self.temp_warned = False
         self.leak_alarmed = False
         self.temp_warned = False
@@ -593,9 +595,10 @@ class ConsoleWindow(QMainWindow):
             sb.addPermanentWidget(w)
 
     # ---------------- actions ----------------
-    def log(self, tag, msg, color=ACCENT, snapshot=None):
+    def log(self, tag, msg, color=ACCENT, snapshot=None, screen=True):
         """Adds a line to the on-screen EVENT LOG (local time) and saves it to the CSV log
-        file (local + UTC time). snapshot: telemetry values for the file's columns (MARK)."""
+        file (local + UTC time). snapshot: telemetry values for the file's columns (MARK, DATA).
+        screen=False: file only (the 1 s DATA readings)."""
         when = datetime.now(timezone.utc)
         rx = getattr(self, "video_rx", None)
         if rx is not None and not (snapshot or {}).get("video_file"):
@@ -608,6 +611,8 @@ class ConsoleWindow(QMainWindow):
         t = when.astimezone().strftime("%H:%M:%S")
         if self.log_file.error and not err:          # writing just failed: say so once
             self.log_view.append(f'<span style="color:{WARN}">{html.escape(self.log_file.error)}</span>')
+        if not screen:
+            return
         tagp = html.escape(tag).ljust(5).replace(" ", "&nbsp;")
         self.log_view.append(f'<span style="color:#4d5d6d">{t}</span>&nbsp;&nbsp;'
                              f'<span style="color:{color}; font-weight:600">{tagp}</span>&nbsp;'
@@ -853,6 +858,7 @@ class ConsoleWindow(QMainWindow):
             self.tel.update(tel)
         self._service_zero(now)              # depth zero: record / average readings while held
         self._failsafes(now)
+        self._log_reading(now)               # every TELEM_LOG_S: sensor readings -> session log (DATA)
 
     def print_lost_packets(self):
         """Every LOSS_PRINT_S seconds, print lost command packets (laptop -> Pi) to the terminal."""
@@ -957,15 +963,7 @@ class ConsoleWindow(QMainWindow):
         """Operator mark: logs a snapshot of the telemetry at that moment, on screen and as
         separate columns in the CSV log file. Values that are not available show as "--"."""
         linked = self.link.up(time.monotonic())
-        num = lambda k: self._num(k) if linked else None
-        d, p, wt, it = num("depth_m"), num("pressure_kpa"), num("water_c"), num("internal_c")
-        roll, pitch, yaw, v = num("roll"), num("pitch"), num("yaw"), num("voltage")
-        rel = None if (d is None or self.tare is None) else d - self.tare
-        hdg = None if yaw is None else yaw % 360
-        card = None if hdg is None else CARDINALS[int(round(hdg / 22.5)) % 16]
-        yaw_pm = None if yaw is None else ((yaw + 180) % 360) - 180      # -180..+180, as the YAW bar
-        leak_raw = self.tel.get("leak") if linked else None
-        leak = "NO DATA" if leak_raw is None else ("LEAK" if leak_raw else "DRY")
+        d, p, wt, it, roll, pitch, yaw_pm, hdg, card, v, rel, leak = self._readings(linked)
 
         r = lambda x, n: None if x is None else round(x, n) + 0.0      # + 0.0 turns -0.0 into 0.0
         f = lambda x, n, sign="": "--" if x is None else format(r(x, n), f"{sign}.{n}f")
@@ -980,12 +978,44 @@ class ConsoleWindow(QMainWindow):
         if rec["state"] == "rec":               # where this mark is in the recording
             vt, vfile = self._rec_clock(rec["seconds"]), os.path.basename(rec["path"])
             msg += f" · REC {vt}"
-        snapshot = {"depth_m": r(d, 2), "rel_depth_m": r(rel, 2), "pressure_kpa": r(p, 1),
-                    "water_temp_c": r(wt, 2), "internal_temp_c": r(it, 2),
-                    "roll_deg": r(roll, 2), "pitch_deg": r(pitch, 2), "yaw_deg": r(yaw_pm, 2),
-                    "heading_deg": r(hdg, 1), "heading_cardinal": card, "battery_v": r(v, 2),
-                    "leak": leak, "video_time": vt, "video_file": vfile}
+        snapshot = dict(self._reading_snapshot(linked), video_time=vt, video_file=vfile)
         self.log("MARK", msg, BLUE, snapshot)
+
+    def _readings(self, linked):
+        """The telemetry values a MARK or DATA row saves, unrounded (None where not available):
+        depth, pressure, water, internal, roll, pitch, yaw (-180..+180), heading (0..360),
+        compass point, battery, relative depth, leak text."""
+        num = lambda k: self._num(k) if linked else None
+        d, p, wt, it = num("depth_m"), num("pressure_kpa"), num("water_c"), num("internal_c")
+        roll, pitch, yaw, v = num("roll"), num("pitch"), num("yaw"), num("voltage")
+        rel = None if (d is None or self.tare is None) else d - self.tare
+        hdg = None if yaw is None else yaw % 360
+        card = None if hdg is None else CARDINALS[int(round(hdg / 22.5)) % 16]
+        yaw_pm = None if yaw is None else ((yaw + 180) % 360) - 180      # -180..+180, as the YAW bar
+        leak_raw = self.tel.get("leak") if linked else None
+        leak = "NO DATA" if leak_raw is None else ("LEAK" if leak_raw else "DRY")
+        return d, p, wt, it, roll, pitch, yaw_pm, hdg, card, v, rel, leak
+
+    def _reading_snapshot(self, linked):
+        """_readings() as the log file's columns (SI units, rounded)."""
+        d, p, wt, it, roll, pitch, yaw_pm, hdg, card, v, rel, leak = self._readings(linked)
+        r = lambda x, n: None if x is None else round(x, n) + 0.0      # + 0.0 turns -0.0 into 0.0
+        return {"depth_m": r(d, 2), "rel_depth_m": r(rel, 2), "pressure_kpa": r(p, 1),
+                "water_temp_c": r(wt, 2), "internal_temp_c": r(it, 2),
+                "roll_deg": r(roll, 2), "pitch_deg": r(pitch, 2), "yaw_deg": r(yaw_pm, 2),
+                "heading_deg": r(hdg, 1), "heading_cardinal": card, "battery_v": r(v, 2),
+                "leak": leak}
+
+    def _log_reading(self, now):
+        """Every TELEM_LOG_S while telemetry is coming in: one DATA row with the sensor
+        readings, saved to the session log file only (not the on-screen EVENT LOG). log() adds
+        the video time while REC is on. No telemetry (link down): no rows, so the gap shows it."""
+        if now < self.next_reading or not self.link.up(now):
+            return
+        # next one TELEM_LOG_S after the last (no drift); after a gap (link down) start afresh
+        nxt = self.next_reading + TELEM_LOG_S
+        self.next_reading = nxt if nxt > now else now + TELEM_LOG_S
+        self.log(DATA_TAG, "", snapshot=self._reading_snapshot(True), screen=False)
 
     def _step_tilt(self, d, first=False):
         """first: a fresh D-pad press (not a hold-repeat) - only those log a refusal."""

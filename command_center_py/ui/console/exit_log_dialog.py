@@ -17,11 +17,11 @@ import os
 from PySide6.QtCore import QMarginsF, QSizeF, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPageLayout, QPageSize, QPdfWriter, QTextDocument
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout,
-                               QHeaderView, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget,
+                               QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from command_center_py.logs.event_log import (EVENT_COLS, LABELS, MARK_COLS, SNAPSHOT_FIELDS, export_csv,
-                                         export_xlsx)
+from command_center_py.logs.event_log import (EVENT_COLS, LABELS, MARK_COLS, READING_COLS, SNAPSHOT_FIELDS,
+                                         export_csv, export_xlsx)
 from command_center_py.ui.theme import (ACCENT, BLUE, BORDER, BORDER2, BRIGHT, DANGER, DIM, GRID, HEAD,
                                         LABEL, MUTED, PANEL, TEXT, WARN, WELL, lab, mono)
 
@@ -54,7 +54,7 @@ class ExitLogDialog(QDialog):
         self.choice = None
         self.exported = []                       # paths exported this time
         self._discard_armed = False
-        rows, marks = log_file.rows, log_file.marks()
+        rows, marks, readings = log_file.rows, log_file.marks(), log_file.readings
 
         self.setWindowTitle("Session Log")
         self.setModal(True)
@@ -84,7 +84,8 @@ class ExitLogDialog(QDialog):
             span = "no events"
         where = (f"logs/{log_file.path.name}" if log_file.path is not None and not log_file.error
                  else (log_file.error or "not saved to disk"))
-        hv.addWidget(lab(f"{log_file.vehicle}  ·  {len(rows)} events  ·  {len(marks)} operator marks", s(11), DIM))
+        hv.addWidget(lab(f"{log_file.vehicle}  ·  {len(rows)} events  ·  {len(marks)} operator marks"
+                         f"  ·  {len(readings)} readings", s(11), DIM))
         hv.addWidget(lab(span, s(11), LABEL))
         hv.addWidget(lab(where, s(11), MUTED if not log_file.error else WARN))
         root.addWidget(head)
@@ -102,6 +103,7 @@ class ExitLogDialog(QDialog):
         tabs.tabBar().setDrawBase(False)
         tabs.addTab(self._table(marks, MARK_COLS), f"OPERATOR MARKS ({len(marks)})")
         tabs.addTab(self._table(rows, EVENT_COLS), f"ALL EVENTS ({len(rows)})")
+        tabs.addTab(readings_tab(readings, self._s), f"READINGS ({len(readings)})")
         tabs.setCurrentIndex(0 if marks else 1)
         body = QWidget()
         bv = QVBoxLayout(body)
@@ -298,6 +300,20 @@ def log_table(rows, cols, s=lambda v: v):
     return t
 
 
+def readings_tab(readings, s=lambda v: v):
+    """READINGS tab: the session's DATA rows (sensor readings every TELEM_LOG_S), one column
+    per value, or a note when the log has none (logs from before v2.2.0, or no telemetry)."""
+    if readings:
+        return log_table(readings, READING_COLS, s)
+    note = QLabel("No sensor readings in this log. Readings are saved once a second while telemetry "
+                  "is coming in (v2.2.0 and later).")
+    note.setWordWrap(True)
+    note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    note.setFont(mono(s(11)))
+    note.setStyleSheet(f"color: {MUTED}; background: {WELL}; border: 1px solid {BORDER}; padding: {s(20)}px;")
+    return note
+
+
 def export_session(parent, log):
     """Asks where to save, then exports `log` (an EventLogFile or SavedLog) as .xlsx / .csv / .pdf.
     Returns (path, None) on success, (None, error) on failure, (None, None) if cancelled."""
@@ -313,11 +329,11 @@ def export_session(parent, log):
         path += ext
     try:
         if ext == ".csv":
-            export_csv(log.rows, path)
+            export_csv(log.rows, path, log.readings)
         elif ext == ".pdf":
             export_pdf(log, path)
         else:
-            export_xlsx(log.rows, path, log.vehicle)
+            export_xlsx(log.rows, path, log.vehicle, readings=log.readings)
     except ImportError:
         return None, "Excel export needs openpyxl — run: python -m pip install -r py_requirements.txt"
     except Exception as e:                        # disk full, file open in Excel, ...
