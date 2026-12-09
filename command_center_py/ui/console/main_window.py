@@ -336,7 +336,7 @@ class ConsoleWindow(QMainWindow):
         return f, v
 
     def _build_left(self):
-        outer, ov = self._panel(fs(272), "right")
+        outer, ov = self._panel(fs(216), "right")      # narrow, so the video can be larger
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -384,7 +384,9 @@ class ConsoleWindow(QMainWindow):
         ends.addStretch(1)
         ends.addWidget(lab(f"UP +{TILT_MAX}°", fs(9), MUTED))
         cv.addLayout(ends)
-        cv.addWidget(lab(f"D-pad ↑↓ · {TILT_STEP}° per step · hold to repeat", fs(10), MUTED))
+        tilt_hint = lab(f"D-pad ↑↓ · {TILT_STEP}° per step · hold to repeat", fs(10), MUTED)
+        tilt_hint.setWordWrap(True)              # two lines if the column is narrow
+        cv.addWidget(tilt_hint)
         v.addWidget(cw2)
 
         # controller toggle: DUALSHOCK 3 | XBOX - changes the button labels only
@@ -419,7 +421,7 @@ class ConsoleWindow(QMainWindow):
         self.stick_l, self.stick_r = StickView(), StickView(x_only=True)
         sg.addWidget(self.stick_l, 0, 0, Qt.AlignmentFlag.AlignHCenter)
         sg.addWidget(self.stick_r, 0, 1, Qt.AlignmentFlag.AlignHCenter)
-        sg.addWidget(lab("L · FWD/BACK + SIDE", fs(9), MUTED, align=Qt.AlignmentFlag.AlignHCenter), 1, 0)
+        sg.addWidget(lab("L · FWD/BACK/SIDE", fs(9), MUTED, align=Qt.AlignmentFlag.AlignHCenter), 1, 0)
         sg.addWidget(lab("R · ROTATE (YAW)", fs(9), MUTED, align=Qt.AlignmentFlag.AlignHCenter), 1, 1)
         v.addWidget(sw)
 
@@ -492,7 +494,7 @@ class ConsoleWindow(QMainWindow):
         return w
 
     def _build_right(self):
-        outer, v = self._panel(fs(268), "left")
+        outer, v = self._panel(fs(212), "left")       # narrow, so the video can be larger
         v.addWidget(SectionHeader("TELEMETRY", "RX ← PI"))
         grid = QFrame()
         grid.setObjectName("mgrid")
@@ -565,7 +567,7 @@ class ConsoleWindow(QMainWindow):
         self.st_link = StatusRow("Telemetry link")
         self.st_pad = StatusRow("Controller")
         self.st_cmd = StatusRow("Command stream")
-        self.st_reset = StatusRow("STM32 last reset")
+        self.st_reset = StatusRow("STM32 reset")
         for r in (self.st_leak, self.st_link, self.st_pad, self.st_cmd, self.st_reset):
             sv.addWidget(r)
         v.addWidget(sw)
