@@ -291,8 +291,7 @@ class ConnectCard(Card):
         self.reload_profiles()
         self.reload_controller_profiles()
         self._refresh()
-        self.ip_edit.setFocus()
-        self.ip_edit.selectAll()
+        self.ctl_box.setFocus()                  # start on the first control (CONTROLLER PROFILE)
 
     def _set(self, state, error=""):
         self.state, self.error = state, error
