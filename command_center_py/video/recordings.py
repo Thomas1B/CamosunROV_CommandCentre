@@ -7,6 +7,7 @@
     readings_for(recording)  the sensor readings (DATA rows, every TELEM_LOG_S) logged while it
                              was recording, for the readout under the video
     export_mp4(rec, path)    copy the video into an .mp4 (no re-encoding; see below)
+    export_mp4_readings(rec, path)  the same, with the sensor-readings box burned in (re-encoded)
     export_events(rec, path) the recording's events as .csv or .xlsx, with video times
 """
 
@@ -189,6 +190,81 @@ def export_mp4(recording, path, progress=None):
     return path
 
 
+def export_mp4_readings(recording, path, progress=None):
+    """Like export_mp4, but with the sensor-readings box (video/overlay.py) burned into the
+    picture, as in the VIEW RECORDINGS player. Every frame is decoded, drawn on and encoded
+    again (H.264, libx264 CRF 20, preset veryfast), so it takes minutes rather than seconds and
+    is very slightly softer than the plain copy. Each frame keeps its own timestamp, so the
+    video's timing and the readings stay in step. Written to "<path>.part" first and renamed at
+    the end. progress(fraction 0..1) is called as it goes. Raises on error."""
+    from fractions import Fraction
+
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QImage, QPainter
+
+    from command_center_py.video import overlay
+
+    av = avlib.get()
+    if av is None:
+        raise RuntimeError("PyAV not installed — run: python -m pip install -r py_requirements.txt")
+    readings = readings_for(recording)
+    times = [t for t, _ in readings]
+    path = Path(path)
+    tmp = path.with_name(path.name + ".part")
+    length = recording.length or probe_length(recording.path) or 0.0
+    ms = Fraction(1, 1000)                     # output timestamps in milliseconds
+    try:
+        with av.open(str(recording.path)) as src:
+            ist = src.streams.video[0]
+            ist.thread_type = "AUTO"
+            tb = ist.time_base
+            w, h = ist.codec_context.width, ist.codec_context.height
+            fps = ist.average_rate or ist.guessed_rate or 30
+            with av.open(str(tmp), mode="w", format="mp4", options={"movflags": "+faststart"}) as dst:
+                ost = dst.add_stream("libx264", rate=fps, options={"crf": "20", "preset": "veryfast"})
+                ost.width, ost.height, ost.pix_fmt = w, h, "yuv420p"
+                ost.codec_context.time_base = ms
+                last_pts, last_f = -1, -1.0
+                for frame in src.decode(ist):
+                    t = float(frame.pts * tb) if frame.pts is not None else (last_pts + 1) / 1000
+                    # frame -> QImage (a copy we may draw on), box on top, back to a frame
+                    bgra = frame.reformat(format="bgra")
+                    plane = bgra.planes[0]
+                    img = QImage(plane, w, h, plane.line_size, QImage.Format.Format_RGB32).copy()
+                    p = QPainter(img)
+                    overlay.draw_readings(p, QRectF(0, 0, w, h), overlay.reading_at(readings, times, t),
+                                          overlay.EXPORT_TEXT)
+                    p.end()
+                    out = av.VideoFrame(w, h, "bgra")
+                    oplane, bpl = out.planes[0], img.bytesPerLine()
+                    data = bytes(img.constBits())
+                    if oplane.line_size == bpl:
+                        oplane.update(data)
+                    else:                          # FFmpeg pads its rows: copy row by row
+                        pad = bytes(oplane.line_size - bpl)
+                        oplane.update(b"".join(data[y * bpl:(y + 1) * bpl] + pad for y in range(h)))
+                    pts = max(round(t * 1000), last_pts + 1)   # strictly increasing for MP4
+                    out.pts, out.time_base, last_pts = pts, ms, pts
+                    for pkt in ost.encode(out):
+                        dst.mux(pkt)
+                    if progress and length:
+                        f = min(1.0, t / length)
+                        if f - last_f >= 0.01:
+                            last_f = f
+                            progress(f)
+                for pkt in ost.encode():               # flush the encoder
+                    dst.mux(pkt)
+        tmp.replace(path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    if progress:
+        progress(1.0)
+    return path
+
 def export_events(recording, path):
     """The recording's events with their video times, as .csv or .xlsx (by the extension).
     Same columns as the session log, with VIDEO TIME first. Returns the number of events."""
@@ -239,7 +315,7 @@ def readings_for(recording):
     recording, by video time. Numbers are converted back to numbers; empty values are None.
     Empty for recordings made before readings were logged (v2.2.0)."""
     num = ("depth_m", "rel_depth_m", "pressure_kpa", "water_temp_c", "internal_temp_c",
-           "roll_deg", "pitch_deg", "yaw_deg", "heading_deg", "battery_v")
+           "roll_deg", "pitch_deg", "yaw_deg", "heading_deg", "battery_v", "camera_tilt_deg")
     out = []
     if not LOGS_DIR.is_dir():
         return out

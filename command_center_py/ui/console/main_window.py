@@ -1004,6 +1004,7 @@ class ConsoleWindow(QMainWindow):
                 "water_temp_c": r(wt, 2), "internal_temp_c": r(it, 2),
                 "roll_deg": r(roll, 2), "pitch_deg": r(pitch, 2), "yaw_deg": r(yaw_pm, 2),
                 "heading_deg": r(hdg, 1), "heading_cardinal": card, "battery_v": r(v, 2),
+                "camera_tilt_deg": self.tilt,   # commanded tilt (the servo has no position feedback)
                 "leak": leak}
 
     def _log_reading(self, now):

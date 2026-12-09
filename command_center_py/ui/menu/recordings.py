@@ -2,13 +2,14 @@
 
 Also the video view and seek bar it uses (VideoView, SeekBar)."""
 
-import bisect
+import re
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
-from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QSizePolicy,
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter
+from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMenu,
+                               QSizePolicy, QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
                                QSlider, QVBoxLayout, QWidget)
 
 from command_center_py.config import RECORDINGS_DIR
@@ -18,8 +19,9 @@ from command_center_py.ui.menu.cards import (Card, LIST_CSS, OK_BORDER, OK_GREEN
 from command_center_py.ui.theme import (ACCENT, BORDER, BORDER2, BRIGHT, CONSOLE_FONT_SCALE, DANGER, GRID,
                                         HEAD, LABEL, MUTED, WARN, WELL, lab, mono)
 from command_center_py.video.player import VideoPlayer
+from command_center_py.video import overlay
 from command_center_py.video.recordings import (clock, events_for, export_events, export_mp4,
-                                                list_recordings, readings_for)
+                                                export_mp4_readings, list_recordings, readings_for)
 
 
 class RecordingsCard(Card):
@@ -28,8 +30,12 @@ class RecordingsCard(Card):
     Left: the recordings (start time, file name). Middle: the built-in
     player (PyAV, see video/player.py) with play / pause, -3 / -1 / +1 / +3 s and a seek bar.
     Right: every event logged while that file was recording (from logs/); click one to jump.
-    While the video plays, each event lights up (green) from its time until MARK_GLOW_S after it.
-    Under the video: the sensor readings at that moment (DATA rows logged every TELEM_LOG_S).
+    The left and right columns can be widened by dragging the dividers beside the video.
+    While the video plays, each event lights up (green) while the video time shown is its time (same second),
+    and the list scrolls to keep the next event (at or after the video time) at the top.
+    Sensor readings at that moment (DATA rows logged every TELEM_LOG_S): a box in the video's
+    top-left corner (video/overlay.py). SAVE FRAME... saves the
+    picture with the box; EXPORT... offers the video with the box burned in (re-encoded).
     Footer: OPEN FOLDER, SAVE FRAME... (PNG of the frame on screen), EXPORT... (the video as .mp4,
     or its events as .xlsx / .csv), DELETE (click twice), CLOSE.
     Keys: Space play / pause, Left / Right -3 / +3 s (with Shift -1 / +1 s), Up / Down another
@@ -40,7 +46,6 @@ class RecordingsCard(Card):
     MIN_W, MIN_H = 960, 520
     STEP_S = 3.0          # ◀◀ / ▶▶, ← / →
     FINE_S = 1.0          # ◀ / ▶, Shift+← / →
-    MARK_GLOW_S = 3.0     # an event is highlighted from its video time until this long after it
 
     def __init__(self, on_close):
         z = lambda v: round(v * CONSOLE_FONT_SCALE)          # same sizes as VIEW LOGS
@@ -59,14 +64,18 @@ class RecordingsCard(Card):
         h.setSpacing(z(14))
 
         self.list = QListWidget()
-        self.list.setFixedWidth(z(260))
+        self.list.setMinimumWidth(z(160))           # drag the divider to widen (see split below)
+        self.list.setWordWrap(True)                 # long file names wrap instead of being cut off
+        self.list.setResizeMode(QListWidget.ResizeMode.Adjust)   # and re-wrap when the column is resized
         self.list.setFont(mono(z(12)))
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list.setStyleSheet(list_css)
+        self.list.setItemDelegate(_WrapDelegate(self.list, z(10), z(8)))
         self.list.currentRowChanged.connect(self._show)
-        h.addWidget(self.list)
 
-        mid = QVBoxLayout()
+        mid_w = QWidget()
+        mid = QVBoxLayout(mid_w)
+        mid.setContentsMargins(0, 0, 0, 0)
         mid.setSpacing(z(8))
         self.info = lab("", z(12), SOFT)
         self.info.setWordWrap(True)
@@ -98,31 +107,47 @@ class RecordingsCard(Card):
         ctl.addWidget(self.time_lbl)
         mid.addLayout(ctl)
         # sensor readings at the current video time (readings_for: the 1 s DATA rows)
-        self.readout = lab("", z(11), SOFT)
-        self.readout.setFont(mono(z(11)))
-        self.readout.setWordWrap(True)
-        mid.addWidget(self.readout)
         self.readings, self._read_t = [], []
-        h.addLayout(mid, 1)
 
-        right = QVBoxLayout()
+        right_w = QWidget()
+        right = QVBoxLayout(right_w)
+        right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(z(6))
         right.addWidget(slab("EVENTS IN THIS RECORDING", z(10), LABEL, QFont.Weight.Bold, 1.0))
         self.marks_list = QListWidget()
-        self.marks_list.setFixedWidth(z(250))
+        self.marks_list.setMinimumWidth(z(180))     # drag the divider to widen (see split below)
         self.marks_list.setFont(mono(z(11)))
         self.marks_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.marks_list.setWordWrap(True)
+        self.marks_list.setResizeMode(QListWidget.ResizeMode.Adjust)   # re-wrap when the column is resized
         self.marks_list.setStyleSheet(list_css)
+        self.marks_list.setItemDelegate(_WrapDelegate(self.marks_list, z(10), z(8)))
         self.marks_list.itemClicked.connect(self._jump_to_mark)
         # the highlight follows the video (_light_marks), so more than one row can be lit at once
         self.marks_list.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
         self._lit = set()                         # rows lit last tick
+        self._anchor = -1                         # row last scrolled to the top (None = past the last)
         right.addWidget(self.marks_list, 1)
         self.marks_hint = lab("Click an event to jump to it.", z(10), MUTED)
         self.marks_hint.setWordWrap(True)
         right.addWidget(self.marks_hint)
-        h.addLayout(right)
+
+        # recordings | video | events, with draggable dividers like VIEW LOGS: a thin teal line
+        # shows on a divider while hovered; a wider window widens the video, not the columns
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)                  # no column can be dragged shut
+        split.setHandleWidth(z(14))                          # same gap as before
+        split.setStyleSheet(
+            "QSplitter::handle { background: transparent; }"
+            f"QSplitter::handle:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0,"
+            f" stop:0 transparent, stop:0.45 transparent, stop:0.45 {ACCENT}, stop:0.55 {ACCENT},"
+            f" stop:0.55 transparent, stop:1 transparent); }}")
+        for w_ in (self.list, mid_w, right_w):
+            split.addWidget(w_)
+        for i, stretch in enumerate((0, 1, 0)):
+            split.setStretchFactor(i, stretch)
+        split.setSizes([z(160), 10 ** 4, z(180)])            # the columns start at their narrowest
+        h.addWidget(split, 1)
 
         # footer: OPEN FOLDER  DELETE  status ........ SAVE FRAME…  EXPORT…  CLOSE
         folder = button("OPEN FOLDER", z(11), None, *small)
@@ -131,8 +156,9 @@ class RecordingsCard(Card):
         self.frame_btn = button("SAVE FRAME…", z(11), None, *small)
         self.frame_btn.clicked.connect(self._save_frame)
         self.export_btn = button("EXPORT…", z(11), None, *small)
-        self.export_btn.setToolTip("Save the video as .mp4 (plays anywhere), or its events as Excel / CSV")
-        self.export_btn.clicked.connect(self._export)
+        self.export_btn.setToolTip("Save the video as .mp4 (plays anywhere), with or without the readings box,\n"
+                                   "or its events as Excel / CSV")
+        self.export_btn.clicked.connect(self._export_menu)
         self._exp = None                      # running MP4 export: {"name", "frac", "done", "error", "path"}
         self.del_btn = button("DELETE", z(11), z(190),
                               f"padding: {z(6)}px 0; border: 1px solid {RED_BORDER}; border-radius: 3px; background: #2a1416; color: {DANGER};",
@@ -205,8 +231,8 @@ class RecordingsCard(Card):
         self.player.close()
         self.marks_list.clear()
         self._lit = set()
+        self._anchor = -1
         self.readings, self._read_t = [], []
-        self.readout.setText("")
         has = r is not None
         for b in (self.back_btn, self.back1_btn, self.play_btn, self.fwd1_btn, self.fwd_btn, self.frame_btn,
                   self.export_btn, self.del_btn):
@@ -225,7 +251,7 @@ class RecordingsCard(Card):
                           f"{clock(r.length) if r.length is not None else 'length unknown'}  ·  {r.size_text()}")
         self.marks = events_for(r)
         for t, local, tag, text in self.marks:
-            it = QListWidgetItem(f"{clock(t)}   {local}   {tag}\n{text}")
+            it = QListWidgetItem(f"{clock(t)}   {tag}\n{text}")      # video time and tag (no clock time)
             it.setData(Qt.ItemDataRole.UserRole, t)
             self.marks_list.addItem(it)
         self.marks_hint.setText("Click an event to jump to it." if self.marks
@@ -273,35 +299,31 @@ class RecordingsCard(Card):
             self.play_btn.setText(text)
 
     def _show_reading(self, pos):
-        """Readout under the video: the latest DATA row at or before pos. A row more than 3 s
-        old means no readings then (link down), so the values show as --."""
-        if not self.readings:
-            text = "No sensor readings for this recording (saved from v2.2.0 on)."
-        else:
-            i = bisect.bisect_right(self._read_t, pos) - 1
-            r = self.readings[i][1] if i >= 0 and pos - self._read_t[i] <= 3.0 else {}
-            f = lambda k, fmt: "--" if r.get(k) is None else format(r[k], fmt)
-            hdg = "--" if r.get("heading_deg") is None else f"{r['heading_deg']:03.0f}° {r.get('heading_cardinal', '')}".strip()
-            text = (f"DEPTH {f('depth_m', '.1f')} m  ·  PRESSURE {f('pressure_kpa', '.1f')} kPa  ·  "
-                    f"WATER {f('water_temp_c', '.1f')} °C  ·  INTERNAL {f('internal_temp_c', '.1f')} °C\n"
-                    f"HEADING {hdg}  ·  ROLL {f('roll_deg', '+.1f')}°  ·  PITCH {f('pitch_deg', '+.1f')}°  ·  "
-                    f"BATTERY {f('battery_v', '.2f')} V")
-        if self.readout.text() != text:
-            self.readout.setText(text)
+        """Readings box over the video: the latest DATA row at or before pos. A row more than 3 s
+        old means no readings then (link down), so the values show as --. No box on recordings
+        without readings."""
+        self.view.set_reading(overlay.reading_at(self.readings, self._read_t, pos) if self.readings else None)
 
     def _light_marks(self, pos):
-        """Highlight the events whose video time is within MARK_GLOW_S before pos (play, seek or
-        step alike). A row that just lit up is scrolled into view; rows only change when needed."""
-        lit = {i for i, (t, *_rest) in enumerate(self.marks) if t <= pos < t + self.MARK_GLOW_S}
+        """Highlight the events logged at the same second of video as pos (play, seek or
+        step alike), and keep the next event (the first at or after pos) at the top of the list.
+        It only scrolls when that event changes, so the list can still be scrolled by hand."""
+        # event times are whole seconds (mm:ss), so this matches the time shown under the video
+        lit = {i for i, (t, *_rest) in enumerate(self.marks) if int(t) == int(pos)}
         shown = {self.marks_list.row(it) for it in self.marks_list.selectedItems()}
         if lit != shown:                          # (a click can change the selection too)
             for i in range(self.marks_list.count()):
                 self.marks_list.item(i).setSelected(i in lit)
-        new = lit - self._lit
-        if new:
-            self.marks_list.scrollToItem(self.marks_list.item(min(new)),
-                                         QAbstractItemView.ScrollHint.EnsureVisible)
         self._lit = lit
+        # next event: the first whose second is now or later (marks are sorted by video time)
+        anchor = next((i for i, (t, *_rest) in enumerate(self.marks) if int(t) >= int(pos)), None)
+        if anchor != self._anchor:
+            self._anchor = anchor
+            if anchor is None:                    # past the last event: show the end of the list
+                self.marks_list.scrollToBottom()
+            else:                                 # as near the top as the list can scroll
+                self.marks_list.scrollToItem(self.marks_list.item(anchor),
+                                             QAbstractItemView.ScrollHint.PositionAtTop)
 
     def _say(self, color, text):
         self.status.setStyleSheet(f"color: {color}; background: transparent;")
@@ -329,36 +351,74 @@ class RecordingsCard(Card):
             return
         if not path.lower().endswith(".png"):
             path += ".png"
+        if self.readings:                         # the readings box, as on screen
+            img = img.copy()
+            p = QPainter(img)
+            overlay.draw_readings(p, QRectF(0, 0, img.width(), img.height()),
+                                  overlay.reading_at(self.readings, self._read_t, pos), overlay.EXPORT_TEXT)
+            p.end()
         if img.save(path, "PNG"):
             self._say(ACCENT, f"Saved {Path(path).name} ({clock(pos)})")
         else:
             self._say(DANGER, f"Could not save {Path(path).name}")
 
-    def _export(self):
-        """EXPORT...: one Save dialog; the file type picks what is exported."""
+    def _export_menu(self):
+        """EXPORT...: a menu of what to export, then a Save dialog for it."""
+        r = self.current()
+        if r is None or (self._exp is not None and not self._exp["done"]):
+            return
+        m = QMenu(self)
+        m.setStyleSheet(f"QMenu {{ background: {HEAD}; color: {SOFT}; border: 1px solid {BORDER2}; }}"
+                        f"QMenu::item {{ padding: 6px 18px; }}"
+                        f"QMenu::item:selected {{ background: {BORDER}; color: {BRIGHT}; }}"
+                        f"QMenu::item:disabled {{ color: {MUTED}; }}")
+        m.setFont(self.export_btn.font())
+        m.addAction("Video (.mp4)", lambda: self._export("mp4"))
+        burn = m.addAction("Video with readings box (.mp4)" if self.readings
+                           else "Video with readings box (.mp4) — no readings in this recording",
+                           lambda: self._export("mp4_readings"))
+        burn.setEnabled(bool(self.readings))
+        m.addSeparator()
+        m.addAction("Events (Excel .xlsx or CSV .csv)", lambda: self._export("events"))
+        # open above the button (it sits in the footer): bottom edge on the button's top edge;
+        # below it instead if there's no room above on this screen
+        b = self.export_btn
+        above = b.mapToGlobal(b.rect().topLeft()) - QPoint(0, m.sizeHint().height())
+        screen = b.screen().availableGeometry()
+        m.exec(above if above.y() >= screen.top() else b.mapToGlobal(b.rect().bottomLeft()))
+
+    def _export(self, kind):
+        """kind: "mp4" (plain copy), "mp4_readings" (readings box burned in) or "events"."""
         r = self.current()
         if r is None or (self._exp is not None and not self._exp["done"]):
             return
         self.player.pause()
         start = Path(downloads_dir())
-        types = {"MP4 video (*.mp4)": ".mp4", "Events — Excel workbook (*.xlsx)": ".xlsx",
-                 "Events — CSV (*.csv)": ".csv"}
-        path, chosen = QFileDialog.getSaveFileName(self.window(), "Export Recording",
-                                                   str(start / (r.path.stem + ".mp4")), ";;".join(types))
+        burn = kind == "mp4_readings"
+        if kind == "events":
+            types = {"Events — Excel workbook (*.xlsx)": ".xlsx", "Events — CSV (*.csv)": ".csv"}
+            name = r.path.stem + ".xlsx"
+        else:
+            types = {"MP4 video (*.mp4)": ".mp4"}
+            name = r.path.stem + ("_readings" if burn else "") + ".mp4"
+        path, chosen = QFileDialog.getSaveFileName(self.window(), "Export Recording", str(start / name),
+                                                   ";;".join(types))
         if not path:
             return
         ext = Path(path).suffix.lower()
         if ext not in types.values():            # no / other extension: use the chosen type's
-            ext = types.get(chosen, ".mp4")
+            ext = types.get(chosen, next(iter(types.values())))
             path += ext
         if ext == ".mp4":
-            # copy in the background (big files take a few seconds); progress shows in the footer
+            # in the background (a plain copy takes seconds, with readings a few minutes);
+            # progress shows in the footer
             st = {"name": Path(path).name, "frac": 0.0, "done": False, "error": None}
             self._exp = st
+            job = export_mp4_readings if burn else export_mp4
 
             def run():
                 try:
-                    export_mp4(r, path, lambda f: st.__setitem__("frac", f))
+                    job(r, path, lambda f: st.__setitem__("frac", f))
                 except Exception as e:           # disk full, file open in another program, ...
                     st["error"] = f"Export failed — {e}"
                 st["done"] = True
@@ -443,6 +503,41 @@ class RecordingsCard(Card):
         return True
 
 
+class _WrapDelegate(QStyledItemDelegate):
+    """List rows whose text wraps to the column's real width (inside the style sheet's
+    padding), so nothing is cut off at the right edge however narrow the column is dragged.
+    Long names without spaces (file names) can also break after _ - / and ."""
+
+    BREAK = re.compile(r"([_/\-.])")
+
+    def __init__(self, view, pad_x, pad_y):
+        super().__init__(view)
+        self.view, self.pad_x, self.pad_y = view, pad_x, pad_y
+
+    def _text(self, index):
+        return self.BREAK.sub("\\1\u200b", str(index.data() or ""))   # zero-width space: a place to wrap
+
+    def sizeHint(self, option, index):
+        w = max(20, self.view.viewport().width() - 2 * self.pad_x)
+        r = QFontMetrics(self.view.font()).boundingRect(QRect(0, 0, w, 10 ** 6),
+                                                         Qt.TextFlag.TextWordWrap, self._text(index))
+        return QSize(self.view.viewport().width(), r.height() + 2 * self.pad_y + 1)
+
+    def paint(self, p, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""                                       # background, border, selection from the style sheet
+        opt.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, p, opt.widget)
+        on = opt.state & (QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_MouseOver)
+        p.save()
+        p.setFont(self.view.font())
+        p.setPen(QColor(BRIGHT if on else LABEL))           # same colours as the style sheet's
+        p.drawText(option.rect.adjusted(self.pad_x, self.pad_y, -self.pad_x, -self.pad_y),
+                   Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   self._text(index))
+        p.restore()
+
+
 class VideoView(QWidget):
     """Paints a QImage letterboxed (aspect kept) on black; a message when there is none."""
 
@@ -453,10 +548,17 @@ class VideoView(QWidget):
         self.text_px = text_px              # size of the "No recording selected" message
         self.image = None
         self.message = "No recording selected"
+        self.reading = None                 # sensor readings shown in the box (None = no box)
 
     def set_image(self, img, message=""):
         self.image, self.message = img, message
         self.update()
+
+    def set_reading(self, r):
+        """r: a reading row for the box ({} = no reading then: values --), None = no box."""
+        if r is not self.reading:
+            self.reading = r
+            self.update()
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -466,7 +568,10 @@ class VideoView(QWidget):
             k = min(self.width() / iw, self.height() / ih)
             w, h = iw * k, ih * k
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            p.drawImage(QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h), self.image)
+            pic = QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+            p.drawImage(pic, self.image)
+            if self.reading is not None:     # readings box in the picture's top-left corner
+                overlay.draw_readings(p, pic, self.reading)
         if self.message:
             p.setFont(mono(self.text_px))
             p.setPen(QColor(LABEL))
