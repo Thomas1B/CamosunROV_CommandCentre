@@ -379,7 +379,10 @@ class RecordingsCard(Card):
                            lambda: self._export("mp4_readings"))
         burn.setEnabled(bool(self.readings))
         m.addSeparator()
-        m.addAction("Events (Excel .xlsx or CSV .csv)", lambda: self._export("events"))
+        events = m.addAction("Events (Excel .xlsx or CSV .csv)" if self.marks
+                             else "Events (Excel .xlsx or CSV .csv) — no events in this recording",
+                             lambda: self._export("events"))
+        events.setEnabled(bool(self.marks))
         # open above the button (it sits in the footer): bottom edge on the button's top edge;
         # below it instead if there's no room above on this screen
         b = self.export_btn

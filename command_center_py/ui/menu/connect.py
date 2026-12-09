@@ -10,8 +10,8 @@ SAVE PROFILE / DELETE stay visible but don't change vehicle_profiles/ in demo mo
 import re
 import time
 
-from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QCursor
+from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
+from PySide6.QtGui import QColor, QCursor, QPainter, QPen
 from PySide6.QtWidgets import (QComboBox, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
@@ -28,6 +28,27 @@ from command_center_py.vehicle.link import DemoLink, Link, check_ipv4, check_por
 
 DEMO_CONNECT_AT_S = 4.0   # demo mode: the simulated vehicle "answers" when the countdown reaches 4 s
 DEMO_BLOCKED = "Not available in demo mode"
+
+
+class _DashLine(QWidget):
+    """A horizontal dashed line across its width: WIDTH_PX thick, DASH_PX dashes, GAP_PX gaps."""
+
+    WIDTH_PX, DASH_PX, GAP_PX = 1, 6, 6
+
+    def __init__(self, color):
+        super().__init__()
+        self.color = QColor(color)
+        self.setFixedHeight(self.WIDTH_PX)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        pen = QPen(self.color, self.WIDTH_PX)
+        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+        pen.setDashPattern([self.DASH_PX / self.WIDTH_PX, self.GAP_PX / self.WIDTH_PX])   # in pen widths
+        p.setPen(pen)
+        y = self.WIDTH_PX / 2
+        p.drawLine(QPointF(0, y), QPointF(self.width(), y))
+        p.end()
 
 
 class ConnectCard(Card):
@@ -81,6 +102,10 @@ class ConnectCard(Card):
 
         def field_label(text):
             return slab(text, s(9), BRIGHT, spacing=s(9) * 0.1)
+
+        def dotted_line():
+            """Dashed divider between the dialog's groups: controller | vehicle | sensor refs."""
+            return _DashLine(MUTED)
 
         def line_edit(text, placeholder):
             e = QLineEdit(text)
@@ -147,8 +172,9 @@ class ConnectCard(Card):
         # Bar30 reference values: surface pressure, water density, second-order cal
         self.ref_fields = RefFields(self.SCALE, label_color=BRIGHT, readable_units=True, tab_focus=True)
         self.ref_fields.edited.connect(lambda: self._set("idle"))
+        v.addWidget(dotted_line())               # vehicle | sensor reference values
         v.addWidget(self.ref_fields)
-        # under the reference values: which controller profile the console uses
+        # at the very top of the dialog: which controller profile the console uses
         # (defaults, or a saved one). Starts on Defaults every time the dialog opens.
         col = QVBoxLayout()
         col.setSpacing(s(6))
@@ -168,7 +194,8 @@ class ConnectCard(Card):
         hint = lab("Make and edit profiles in CONTROLLER PROFILES on the main menu", s(10), MUTED)
         hint.setWordWrap(True)
         col.addWidget(hint)
-        v.addLayout(col)
+        v.insertLayout(0, col)                   # first, above VEHICLE NAME
+        v.insertWidget(1, dotted_line())         # controller | vehicle
 
         self.msg_row = QWidget()                 # hidden while there is no message (idle)
         msg = QHBoxLayout(self.msg_row)
@@ -219,9 +246,9 @@ class ConnectCard(Card):
         # anywhere else does nothing, so it only connects when CONNECT has the focus.
         self.cancel_btn = cancel
         rf = self.ref_fields
-        self.tab_chain = [self.name_edit, self.profile_box, self.ip_edit, self.cmd_edit, self.tel_edit,
+        self.tab_chain = [self.ctl_box, self.name_edit, self.profile_box, self.ip_edit, self.cmd_edit, self.tel_edit,
                           self.vid_edit, rf.surface_edit, rf.unit_box, rf.density_edit, rf.on_btn, rf.off_btn,
-                          self.ctl_box, self.save_btn, self.del_btn, cancel, self.conn_btn, self.close_btn]
+                          self.save_btn, self.del_btn, cancel, self.conn_btn, self.close_btn]
         ring = f"QPushButton:focus {{ border: 1px solid {ACCENT}; }}"
         for b in (self.save_btn, self.del_btn, cancel, self.conn_btn, self.close_btn):
             b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
