@@ -123,7 +123,10 @@ class ConsoleWindow(QMainWindow):
         self.recover_deadline = None         # waiting for the leak shutdown to clear (or None)
         # Every event-log line is also saved to logs/<vehicle>_<start time>.csv (logs/event_log.py)
         # demo: <vehicle name>-DEMO_<time>.csv (DEMO_<time>.csv when no name), so demo logs stand out
-        self.log_file = EventLogFile((f"{vehicle}-DEMO" if vehicle and vehicle != "DEMO" else "DEMO") if demo else vehicle)
+        # DEMO MODE: nothing is saved (save=False) - the log is on screen only, and leaving demo
+        # mode goes straight back to the main menu with no Session Log window
+        self.log_file = EventLogFile((f"{vehicle}-DEMO" if vehicle and vehicle != "DEMO" else "DEMO") if demo else vehicle,
+                                     save=not demo)
 
         self._build_ui()
         # Button labels: the controller profile's BUTTON LABELS choice if it has one, else the
@@ -155,6 +158,8 @@ class ConsoleWindow(QMainWindow):
                                                              else f" — {self.vehicle} @ {self.link.label}"), BLUE)
         if self.log_file.error:
             self.log("WARN", self.log_file.error, WARN)
+        elif self.demo:
+            self.log("LOG", "DEMO MODE — event log not saved", MUTED)
         else:
             self.log("LOG", f"Saving event log to {self.log_file.path.parent.name}/{self.log_file.path.name}", MUTED)
         self.log("CFG", f"Reference values — {self.link.refs.summary()}", ACCENT)
@@ -1401,7 +1406,7 @@ class ConsoleWindow(QMainWindow):
             # recordings and the log are simply kept.
             # 1. Recordings made this session: YES keeps the ticked ones and saves the log
             #    without asking; NO deletes them all and goes on to the Session Log window.
-            show_log = not self._force_close
+            show_log = not self._force_close and not self.demo   # demo: nothing saved, no window
             recs = [p for p in self._session_recs if p.exists()]
             if recs and not self._force_close:
                 dlg = ExitRecordingDialog(self, recs, scale=fs(100) / 100)

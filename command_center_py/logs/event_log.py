@@ -64,7 +64,8 @@ class EventLogFile:
     """Writes event-log rows to a new CSV file. Never raises: if the file can't be
     opened or written, `error` says why and the console carries on without it."""
 
-    def __init__(self, vehicle):
+    def __init__(self, vehicle, save=True):
+        """save=False (DEMO MODE): rows are kept in memory only; no file is created."""
         self.vehicle = vehicle or "ROV"
         self.rows = []          # every event row also kept in memory: exit preview and exports
         self.readings = []      # DATA rows (sensor readings), kept apart from the events
@@ -72,6 +73,8 @@ class EventLogFile:
         self.error = None
         self._f = None
         self._w = None
+        if not save:
+            return
         start = datetime.now().astimezone()
         try:
             LOGS_DIR.mkdir(parents=True, exist_ok=True)
