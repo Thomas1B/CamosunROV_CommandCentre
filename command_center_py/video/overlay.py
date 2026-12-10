@@ -47,7 +47,7 @@ def lines(r):
     g = r.get
     val = lambda k, spec, unit: "--" if g(k) is None else f"{fmt(g(k), spec)}{unit}"   # no unit on --
     hdg = "--" if g("heading_deg") is None else f"{fmt(g('heading_deg'), '03.0f')}° {g('heading_cardinal') or ''}".strip()
-    return [("DEPTH", val("depth_m", ".1f", " m")),
+    return [("DEPTH", val("depth_m", ".2f", " m")),          # 2 decimals, as on the console
             ("PRESSURE", val("pressure_kpa", ".1f", " kPa")),
             ("WATER", val("water_temp_c", ".1f", " °C")),
             ("INTERNAL", val("internal_temp_c", ".1f", " °C")),
