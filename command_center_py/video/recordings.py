@@ -190,13 +190,19 @@ def export_mp4(recording, path, progress=None):
     return path
 
 
-def export_mp4_readings(recording, path, progress=None):
+class ExportCancelled(Exception):
+    """export_mp4_readings was stopped by its cancel event (nothing is left behind)."""
+
+
+def export_mp4_readings(recording, path, progress=None, cancel=None):
     """Like export_mp4, but with the sensor-readings box (video/overlay.py) burned into the
     picture, as in the VIEW RECORDINGS player. Every frame is decoded, drawn on and encoded
     again (H.264, libx264 CRF 20, preset veryfast), so it takes minutes rather than seconds and
     is very slightly softer than the plain copy. Each frame keeps its own timestamp, so the
     video's timing and the readings stay in step. Written to "<path>.part" first and renamed at
-    the end. progress(fraction 0..1) is called as it goes. Raises on error."""
+    the end. progress(fraction 0..1) is called as it goes. cancel: a threading.Event; once it
+    is set the export stops, the .part file is deleted and ExportCancelled is raised.
+    Raises on error."""
     from fractions import Fraction
 
     from PySide6.QtCore import QRectF
@@ -226,6 +232,8 @@ def export_mp4_readings(recording, path, progress=None):
                 ost.codec_context.time_base = ms
                 last_pts, last_f = -1, -1.0
                 for frame in src.decode(ist):
+                    if cancel is not None and cancel.is_set():
+                        raise ExportCancelled()
                     t = float(frame.pts * tb) if frame.pts is not None else (last_pts + 1) / 1000
                     # frame -> QImage (a copy we may draw on), box on top, back to a frame
                     bgra = frame.reformat(format="bgra")

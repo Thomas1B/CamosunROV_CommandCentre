@@ -20,7 +20,7 @@ from command_center_py.ui.theme import (ACCENT, BORDER, BORDER2, BRIGHT, CONSOLE
                                         HEAD, LABEL, MUTED, WARN, WELL, lab, mono)
 from command_center_py.video.player import VideoPlayer
 from command_center_py.video import overlay
-from command_center_py.video.recordings import (clock, events_for, export_events, export_mp4,
+from command_center_py.video.recordings import (ExportCancelled, clock, events_for, export_events, export_mp4,
                                                 export_mp4_readings, list_recordings, readings_for)
 
 
@@ -238,7 +238,8 @@ class RecordingsCard(Card):
                   self.export_btn, self.del_btn):
             b.setEnabled(has)
         if self._exp is not None and not self._exp["done"]:
-            self.export_btn.setEnabled(False)  # one export at a time; and no DELETE while a file is being read
+            # one export at a time (a readings export keeps CANCEL EXPORT); no DELETE while a file is being read
+            self.export_btn.setEnabled(self._exp.get("cancel") is not None)
             self.del_btn.setEnabled(False)
         if not has:
             self.info.setText("")
@@ -363,9 +364,17 @@ class RecordingsCard(Card):
             self._say(DANGER, f"Could not save {Path(path).name}")
 
     def _export_menu(self):
-        """EXPORT...: a menu of what to export, then a Save dialog for it."""
+        """EXPORT...: a menu of what to export, then a Save dialog for it. While a "Video with
+        readings box" export runs, the button reads CANCEL EXPORT and stops it instead."""
+        st = self._exp
+        if st is not None and not st["done"]:
+            if st.get("cancel") is not None and not st["cancel"].is_set():
+                st["cancel"].set()                # the export thread stops at its next frame
+                self.export_btn.setEnabled(False)
+                self._say(WARN, f"Cancelling {st['name']}…")
+            return
         r = self.current()
-        if r is None or (self._exp is not None and not self._exp["done"]):
+        if r is None:
             return
         m = QMenu(self)
         m.setStyleSheet(f"QMenu {{ background: {HEAD}; color: {SOFT}; border: 1px solid {BORDER2}; }}"
@@ -415,21 +424,31 @@ class RecordingsCard(Card):
         if ext == ".mp4":
             # in the background (a plain copy takes seconds, with readings a few minutes);
             # progress shows in the footer
-            st = {"name": Path(path).name, "frac": 0.0, "done": False, "error": None}
+            # readings export (minutes): cancellable; plain copy (seconds): not
+            st = {"name": Path(path).name, "frac": 0.0, "done": False, "error": None,
+                  "cancel": threading.Event() if burn else None, "cancelled": False}
             self._exp = st
-            job = export_mp4_readings if burn else export_mp4
 
             def run():
                 try:
-                    job(r, path, lambda f: st.__setitem__("frac", f))
+                    if burn:
+                        export_mp4_readings(r, path, lambda f: st.__setitem__("frac", f), st["cancel"])
+                    else:
+                        export_mp4(r, path, lambda f: st.__setitem__("frac", f))
+                except ExportCancelled:
+                    st["cancelled"] = True
                 except Exception as e:           # disk full, file open in another program, ...
                     st["error"] = f"Export failed — {e}"
                 st["done"] = True
 
             threading.Thread(target=run, name="export-mp4", daemon=True).start()
-            self.export_btn.setEnabled(False)
+            if burn:                              # the button becomes CANCEL EXPORT until it's done
+                self.export_btn.setText("CANCEL EXPORT")
+                self.export_btn.setToolTip("Stop this export; the unfinished file is deleted")
+            else:
+                self.export_btn.setEnabled(False)
             self.del_btn.setEnabled(False)
-            self._say(LABEL, f"Exporting {st['name']}…")
+            self._say(WARN, f"Exporting {st['name']}…")          # yellow while it runs
             return
         try:
             n = export_events(r, path)
@@ -447,13 +466,18 @@ class RecordingsCard(Card):
         if st is None:
             return
         if not st["done"]:
-            self._say(LABEL, f"Exporting {st['name']}…  {st['frac'] * 100:.0f} %")
+            self._say(WARN, f"Exporting {st['name']}…  {st['frac'] * 100:.0f} %")
             return
         self._exp = None
         has = self.current() is not None
+        self.export_btn.setText("EXPORT…")
+        self.export_btn.setToolTip("Save the video as .mp4 (plays anywhere), with or without the readings box,\n"
+                                   "or its events as Excel / CSV")
         self.export_btn.setEnabled(has)
         self.del_btn.setEnabled(has)
-        if st["error"]:
+        if st.get("cancelled"):
+            self._say(WARN, f"Export cancelled — {st['name']} not saved")
+        elif st["error"]:
             self._say(DANGER, st["error"])
         else:
             self._say(ACCENT, f"Exported {st['name']}")
