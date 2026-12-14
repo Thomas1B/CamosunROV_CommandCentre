@@ -80,6 +80,11 @@ REQUIRE_LINK_TO_ARM = True   # set False to bench-test before telemetry exists
 INTERNAL_TEMP_WARN_C = 45.0
 INTERNAL_TEMP_CLEAR_C = 43.0
 
+# BATTERY bar in the console (4S Li-ion): empty at BATT_EMPTY_V, full at BATT_FULL_V. The voltage
+# number is always shown, also outside this range.
+BATT_EMPTY_V = 12.0
+BATT_FULL_V = 16.8
+
 # Thruster mix: (name, role, group, (surge, sway, heave, yaw))
 #   surge = left stick Y, sway = left stick X, heave = R2 - L2, yaw = right stick X
 #   surge + is forward, sway + is right (starboard), heave + is up, yaw + is nose-right

@@ -22,7 +22,7 @@ from command_center_py.config import (APP_VERSION, RATE_HZ, GAIN_STEPS, DEFAULT_
                         RECOVER_PULSE_S, RECOVER_TIMEOUT_S,
                         THRUSTERS, LOSS_PRINT_S, VIDEO_PORT, VIDEO_STALE_S, AUTO_RECORD, DEMO_SIM_PAD, RECORDINGS_DIR,
                         TELEM_LOG_S,
-                        INTERNAL_TEMP_WARN_C, INTERNAL_TEMP_CLEAR_C)
+                        INTERNAL_TEMP_WARN_C, INTERNAL_TEMP_CLEAR_C, BATT_EMPTY_V, BATT_FULL_V)
 from command_center_py.logs import filenames
 from command_center_py.controller.profiles import NONE as cp_NONE, CalibratedPad, load_all as cp_load_all
 from command_center_py.vehicle.link import DemoLink
@@ -1218,7 +1218,8 @@ class ConsoleWindow(QMainWindow):
         v = self._num("voltage")
         self.volt_lbl.setText(f'<span style="color:{BRIGHT}">{"--" if v is None else f"{v:.2f}"}</span>'
                               f'<span style="font-size:{UNIT_PX}px; color:{MUTED}; font-weight:500"> V</span>')
-        soc = None if v is None else max(0, min(100, round((v - 13.2) / (16.8 - 13.2) * 100)))  # 4S Li-ion guess
+        # bar: 12.0 V empty .. 16.8 V full (4S Li-ion); the voltage above is always shown, even below 12 V
+        soc = None if v is None else max(0, min(100, round((v - BATT_EMPTY_V) / (BATT_FULL_V - BATT_EMPTY_V) * 100)))
         self.soc_bar.set(soc or 0)
 
         pulse = 0.625 + 0.375 * math.cos(2 * math.pi * now / 2)   # alarm fade: 2 s cycle, 25-100 %

@@ -330,7 +330,11 @@ class LevelBarSOC(QWidget):
         g.setColorAt(1, QColor(ACCENT if self.value > 25 else DANGER))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(g)
-        p.drawRoundedRect(QRectF(r.left() + 1, r.top() + 1, max(0.0, (r.width() - 2) * self.value / 100), r.height() - 2), 3, 3)
+        w = (r.width() - 2) * max(0, min(100, self.value)) / 100
+        if w < 1:                       # empty (e.g. below 12 V): draw no fill at all, not a sliver
+            return
+        rad = min(3.0, w / 2)           # corners never wider than the fill, so a short fill stays a clean pill
+        p.drawRoundedRect(QRectF(r.left() + 1, r.top() + 1, w, r.height() - 2), rad, rad)
 
 
 # ============================================================================
