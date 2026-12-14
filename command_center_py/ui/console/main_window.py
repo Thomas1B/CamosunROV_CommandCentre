@@ -363,7 +363,7 @@ class ConsoleWindow(QMainWindow):
             tv.addWidget(r)
         gain = QHBoxLayout()
         gain.addWidget(lab("GAIN", fs(11), DIM))
-        self.gain_lbl = lab("50 %", fs(11), DIM, QFont.Weight.Bold)
+        self.gain_lbl = lab(f"{GAIN_STEPS[DEFAULT_GAIN_INDEX]} %", fs(11), DIM, QFont.Weight.Bold)
         gain.addWidget(self.gain_lbl)
         gain.addStretch(1)
         self.gain_hint = lab("", fs(10), MUTED)

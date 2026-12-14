@@ -43,8 +43,8 @@ CONTROLLER_LAYOUT = "ds3"
 
 DEADZONE = 0.20          # stick deadzone - Josh's DS3 rests at up to ~0.17 on A1/A2
 EXPO = 0.30              # 0 = linear, 1 = full cubic (finer control near centre)
-GAIN_STEPS = (25, 50, 75, 100)
-DEFAULT_GAIN_INDEX = 1   # start at 50 %
+GAIN_STEPS = tuple(range(10, 101, 5))       # thrust gain, % : 10, 15, 20 ... 100 (L1 / R1, hold to repeat)
+DEFAULT_GAIN_INDEX = GAIN_STEPS.index(15)   # start at 15 %
 TRIGGER_DEADZONE = 0.06  # L2/R2 rest noise
 TILT_MIN, TILT_MAX = -45, 45   # camera servo limits in degrees - match SERVO_MIN/MAX_ANGLE_DC on the STM32 (measured servo travel)
 TILT_STEP = 5

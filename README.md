@@ -13,7 +13,7 @@ leak sensor, STM32 reset reason, and link quality (round-trip time, packet loss)
 ## Features
 
 - Arm/disarm and E-STOP (controller, keyboard SPACE, or Vehicle menu)
-- Thrust gain 25 / 50 / 75 / 100 %
+- Thrust gain 10 to 100 % in 5 % steps (starts at 15 %; hold L1 / R1 to step quickly)
 - Live H.264 video (PyAV) with HUD; *VIDEO LOST* after 1.5 s without frames
 - Camera recording to `recordings/*.mkv` at full quality with almost no CPU
 - Failsafe disarm on controller loss, link loss or leak
