@@ -930,15 +930,14 @@ class ConsoleWindow(QMainWindow):
                 self._step_tilt(d)
                 self.repeat_at[b] = now + 0.12
 
-        if pressed("l1") or pressed("r1"):
-            if not self.armed:
-                self.log("DENY", "Thrust gain locked — arm first", WARN)
-            elif pressed("l1") and self.gain_idx > 0:
-                self.gain_idx -= 1
-                self.log("CMD", f"Thrust gain {GAIN_STEPS[self.gain_idx]}%", ACCENT)
-            elif pressed("r1") and self.gain_idx < len(GAIN_STEPS) - 1:
-                self.gain_idx += 1
-                self.log("CMD", f"Thrust gain {GAIN_STEPS[self.gain_idx]}%", ACCENT)
+        # L1 / R1: one gain step on the press, then repeats while held (same timing as the D-pad)
+        for b, d in (("l1", -1), ("r1", 1)):
+            if pressed(b):
+                self._step_gain(d, first=True)
+                self.repeat_at[b] = now + 0.40
+            elif pad.down(b) and now >= self.repeat_at.get(b, math.inf):
+                self._step_gain(d)
+                self.repeat_at[b] = now + 0.12
         if pressed("triangle"):
             imp = not all(c.imperial for c in self.metrics.values())
             for c in self.metrics.values():
@@ -1024,6 +1023,18 @@ class ConsoleWindow(QMainWindow):
         nxt = self.next_reading + TELEM_LOG_S
         self.next_reading = nxt if nxt > now else now + TELEM_LOG_S
         self.log(DATA_TAG, "", snapshot=self._reading_snapshot(True), screen=False)
+
+    def _step_gain(self, d, first=False):
+        """One thrust-gain step down (d = -1, L1) or up (d = +1, R1). first: a fresh press (not a
+        hold-repeat) - only those log a refusal. Stops at the lowest / highest step."""
+        if not self.armed:                   # disarmed / E-STOP: gain is locked until re-armed
+            if first:
+                self.log("DENY", "Thrust gain locked — arm first", WARN)
+            return
+        new = max(0, min(len(GAIN_STEPS) - 1, self.gain_idx + d))
+        if new != self.gain_idx:
+            self.gain_idx = new
+            self.log("CMD", f"Thrust gain {GAIN_STEPS[self.gain_idx]}%", ACCENT)
 
     def _step_tilt(self, d, first=False):
         """first: a fresh D-pad press (not a hold-repeat) - only those log a refusal."""
@@ -1171,7 +1182,7 @@ class ConsoleWindow(QMainWindow):
         # left panel
         for row, pct in zip(self.thr_rows, self.throttles):
             row.set(pct)
-        self.gain_lbl.setText(f"{GAIN_STEPS[self.gain_idx]}%")
+        self.gain_lbl.setText(f"{GAIN_STEPS[self.gain_idx]} %")      # space before the unit, e.g. "25 %"
         dz = self._deadzones()
         self.stick_l.set(pad.lx, pad.ly, pad.down("l3"), None if dz is None else max(dz["lx"], dz["ly"]))
         self.stick_r.set(pad.rx, 0.0, pad.down("r3"), None if dz is None else dz["rx"])
