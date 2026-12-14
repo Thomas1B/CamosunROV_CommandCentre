@@ -466,7 +466,7 @@ class RecordingsCard(Card):
         if st is None:
             return
         if not st["done"]:
-            self._say(WARN, f"Exporting {st['name']}…  {st['frac'] * 100:.0f} %")
+            self._say(WARN, f"Exporting {st['name']}…  {st['frac'] * 100:.1f} %")
             return
         self._exp = None
         has = self.current() is not None

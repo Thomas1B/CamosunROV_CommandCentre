@@ -173,7 +173,7 @@ def export_mp4(recording, path, progress=None):
                         continue
                     if progress and length and pkt.pts is not None:
                         f = min(1.0, float(pkt.pts * ist.time_base) / length)
-                        if f - last >= 0.01:
+                        if f - last >= 0.001:          # every 0.1 % (shown with 1 decimal)
                             last = f
                             progress(f)
                     pkt.stream = ost
@@ -257,7 +257,7 @@ def export_mp4_readings(recording, path, progress=None, cancel=None):
                         dst.mux(pkt)
                     if progress and length:
                         f = min(1.0, t / length)
-                        if f - last_f >= 0.01:
+                        if f - last_f >= 0.001:        # every 0.1 % (shown with 1 decimal)
                             last_f = f
                             progress(f)
                 for pkt in ost.encode():               # flush the encoder
