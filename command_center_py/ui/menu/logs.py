@@ -20,7 +20,7 @@ class LogsCard(Card):
 
     Left: the list of sessions (start time, vehicle). Right: the
     selected session in the same OPERATOR MARKS / ALL EVENTS tables as the exit pop-up.
-    Footer: OPEN FOLDER, DELETE (click twice), EXPORT... (.xlsx / .csv / .pdf), CLOSE.
+    Footer: OPEN FOLDER, DELETE (click twice), EXPORT... (.xlsx / .csv), CLOSE.
     Esc / ✕ / CLOSE close it; arrow keys pick a session.
     Resizable: drag the grip in the bottom-right corner (kept while the program runs).
     Drawn at the console's text size (CONSOLE_FONT_SCALE), like the SESSION LOG exit pop-up.

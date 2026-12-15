@@ -37,7 +37,7 @@ class RecordingsCard(Card):
     top-left corner (video/overlay.py). SAVE FRAME... saves the
     picture with the box; EXPORT... offers the video with the box burned in (re-encoded).
     Footer: OPEN FOLDER, SAVE FRAME... (PNG of the frame on screen), EXPORT... (the video as .mp4,
-    or its events as .xlsx / .csv), DELETE (click twice), CLOSE.
+    or its marks, events and readings as .xlsx / .csv), DELETE (click twice), CLOSE.
     Keys: Space play / pause, Left / Right -3 / +3 s (with Shift -1 / +1 s), Up / Down another
     recording, Esc close. Opens filling the menu window; resizable from the bottom-right corner.
     Drawn at the console's text size (CONSOLE_FONT_SCALE), like VIEW LOGS.
@@ -157,7 +157,7 @@ class RecordingsCard(Card):
         self.frame_btn.clicked.connect(self._save_frame)
         self.export_btn = button("EXPORT…", z(11), None, *small)
         self.export_btn.setToolTip("Save the video as .mp4 (plays anywhere), with or without the readings box,\n"
-                                   "or its events as Excel / CSV")
+                                   "or its marks, events and readings as Excel / CSV")
         self.export_btn.clicked.connect(self._export_menu)
         self._exp = None                      # running MP4 export: {"name", "frac", "done", "error", "path"}
         self.del_btn = button("DELETE", z(11), z(190),
@@ -388,10 +388,11 @@ class RecordingsCard(Card):
                            lambda: self._export("mp4_readings"))
         burn.setEnabled(bool(self.readings))
         m.addSeparator()
-        events = m.addAction("Events (Excel .xlsx or CSV .csv)" if self.marks
-                             else "Events (Excel .xlsx or CSV .csv) — no events in this recording",
+        has_data = bool(self.marks or self.readings)
+        events = m.addAction("Marks, events and readings (Excel .xlsx or CSV .csv)" if has_data
+                             else "Marks, events and readings (Excel .xlsx or CSV .csv) — none in this recording",
                              lambda: self._export("events"))
-        events.setEnabled(bool(self.marks))
+        events.setEnabled(has_data)
         # open above the button (it sits in the footer): bottom edge on the button's top edge;
         # below it instead if there's no room above on this screen
         b = self.export_btn
@@ -408,7 +409,7 @@ class RecordingsCard(Card):
         start = Path(downloads_dir())
         burn = kind == "mp4_readings"
         if kind == "events":
-            types = {"Events — Excel workbook (*.xlsx)": ".xlsx", "Events — CSV (*.csv)": ".csv"}
+            types = {"Excel workbook (*.xlsx)": ".xlsx", "CSV (*.csv)": ".csv"}
             name = r.path.stem + ".xlsx"
         else:
             types = {"MP4 video (*.mp4)": ".mp4"}
@@ -451,15 +452,15 @@ class RecordingsCard(Card):
             self._say(WARN, f"Exporting {st['name']}…")          # yellow while it runs
             return
         try:
-            n = export_events(r, path)
+            n, k = export_events(r, path)
         except ImportError:
             self._say(DANGER, "Excel export needs openpyxl — run: python -m pip install -r py_requirements.txt")
             return
         except Exception as e:
             self._say(DANGER, f"Export failed — {e}")
             return
-        self._say(ACCENT if n else WARN, f"Exported {Path(path).name} ({n} event{'' if n == 1 else 's'})"
-                  if n else f"Exported {Path(path).name} — no events were logged during this recording")
+        self._say(ACCENT, f"Exported {Path(path).name} ({n} event{'' if n == 1 else 's'}, "
+                          f"{k} reading{'' if k == 1 else 's'})")
 
     def _export_tick(self):
         st = self._exp
@@ -472,7 +473,7 @@ class RecordingsCard(Card):
         has = self.current() is not None
         self.export_btn.setText("EXPORT…")
         self.export_btn.setToolTip("Save the video as .mp4 (plays anywhere), with or without the readings box,\n"
-                                   "or its events as Excel / CSV")
+                                   "or its marks, events and readings as Excel / CSV")
         self.export_btn.setEnabled(has)
         self.del_btn.setEnabled(has)
         if st.get("cancelled"):

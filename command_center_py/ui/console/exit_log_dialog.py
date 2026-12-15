@@ -5,17 +5,16 @@ so nothing is sent to the vehicle while it is open. The operator must pick an op
 Esc and closing the window do nothing.
 
     SAVE       keep the session file in logs/ and exit
-    EXPORT...  also save a copy as Excel (.xlsx), CSV (.csv) or PDF (.pdf) where you choose;
-               the dialog stays open so several formats can be exported, then SAVE or DISCARD
+    EXPORT...  also save a copy as Excel (.xlsx: Marks, Events and Readings sheets) or CSV (.csv)
+               where you choose; the dialog stays open so both can be exported, then SAVE or DISCARD
     DISCARD    delete the session file from logs/ and exit (click twice to confirm;
                copies already exported are not touched)
 """
 
-import html
 import os
 
-from PySide6.QtCore import QMarginsF, QSizeF, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPageLayout, QPageSize, QPdfWriter, QTextDocument
+from PySide6.QtCore import QStandardPaths, Qt, QTimer
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget,
                                QVBoxLayout, QWidget)
@@ -41,7 +40,7 @@ RED_FILL, RED_BORDER = "#2a1416", "#7f2b2e"
 TAG_COLORS = {"SYS": BLUE, "LOG": MUTED, "MARK": BLUE, "WARN": WARN, "DENY": WARN, "ALARM": DANGER,
               "ESTOP": DANGER, "FAIL": DANGER, "DEMO": MUTED}
 
-FILTERS = {"Excel workbook (*.xlsx)": ".xlsx", "CSV (*.csv)": ".csv", "PDF (*.pdf)": ".pdf"}
+FILTERS = {"Excel workbook (*.xlsx)": ".xlsx", "CSV (*.csv)": ".csv"}
 
 
 class ExitLogDialog(QDialog):
@@ -315,7 +314,8 @@ def readings_tab(readings, s=lambda v: v):
 
 
 def export_session(parent, log):
-    """Asks where to save, then exports `log` (an EventLogFile or SavedLog) as .xlsx / .csv / .pdf.
+    """Asks where to save, then exports `log` (an EventLogFile or SavedLog) as .xlsx / .csv
+    with its marks, events and readings.
     Returns (path, None) on success, (None, error) on failure, (None, None) if cancelled."""
     stem = log.path.stem if log.path is not None else "event_log"
     start_dir = downloads_dir()
@@ -330,8 +330,6 @@ def export_session(parent, log):
     try:
         if ext == ".csv":
             export_csv(log.rows, path, log.readings)
-        elif ext == ".pdf":
-            export_pdf(log, path)
         else:
             export_xlsx(log.rows, path, log.vehicle, readings=log.readings)
     except ImportError:
@@ -339,49 +337,3 @@ def export_session(parent, log):
     except Exception as e:                        # disk full, file open in Excel, ...
         return None, f"Export failed — {e}"
     return path, None
-
-
-def export_pdf(log_file, path):
-    """Printable report: session summary, operator-mark table, then every event. A4 landscape."""
-    rows, marks = log_file.rows, log_file.marks()
-    esc = lambda v: html.escape("" if v is None else str(v))
-    cell = "border: 1px solid #b8c2cc; padding: 2px 4px;"
-
-    def table(data, cols, empty):
-        if not data:
-            return f"<p style='color:#666'>{empty}</p>"
-        out = ["<table width='100%' cellspacing='0' cellpadding='3' style='border-collapse: collapse;'><tr>"]
-        out += [f"<th style='{cell} background: #1f2933; color: white;'>{esc(LABELS[c])}</th>" for c in cols]
-        out.append("</tr>")
-        for i, r in enumerate(data):
-            bg = "#f2f5f8" if i % 2 else "#ffffff"
-            out.append(f"<tr style='background: {bg};'>")
-            for c in cols:
-                v = r.get(c, "")
-                align = "right" if isinstance(v, (int, float)) else "left"
-                out.append(f"<td style='{cell} text-align: {align};'>{esc(v if v != '' else '--')}</td>")
-            out.append("</tr>")
-        out.append("</table>")
-        return "".join(out)
-
-    span = (f"{esc(rows[0]['local_time'])} to {esc(rows[-1]['local_time'])} local (UTC {esc(rows[0]['utc_offset'])})<br>"
-            f"{esc(rows[0]['utc_time'])} to {esc(rows[-1]['utc_time'])} UTC") if rows else "no events"
-    doc_html = (
-        "<html><body style='font-family: \"IBM Plex Sans\", \"Segoe UI\", sans-serif; font-size: 9pt;'>"
-        f"<h2 style='margin: 0;'>Camosun ROV — session log</h2>"
-        f"<p>Vehicle: <b>{esc(log_file.vehicle)}</b> · {len(rows)} events · {len(marks)} operator marks<br>{span}</p>"
-        f"<h3>Operator marks</h3>{table(marks, MARK_COLS, 'No operator marks this session.')}"
-        f"<h3>All events</h3>{table(rows, ['local_time', 'utc_time', 'tag', 'message'], 'No events.')}"
-        "</body></html>")
-
-    writer = QPdfWriter(path)
-    writer.setTitle(f"Camosun ROV session log {log_file.vehicle}")
-    writer.setCreator("Camosun ROV Command Centre")
-    writer.setPageLayout(QPageLayout(QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Landscape,
-                                     QMarginsF(12, 12, 12, 12), QPageLayout.Unit.Millimeter))
-    writer.setResolution(96)      # lay out at screen DPI so pt sizes come out as written (text stays vector)
-    doc = QTextDocument()
-    doc.setHtml(doc_html)
-    rect = writer.pageLayout().paintRectPixels(writer.resolution())
-    doc.setPageSize(QSizeF(rect.width(), rect.height()))
-    doc.print_(writer)

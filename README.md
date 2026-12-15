@@ -341,8 +341,8 @@ column heading to resize it; double-click the edge to fit the column to its
 contents.
 
 - **SAVE:** keep the log and exit.
-- **EXPORT…:** save a copy as `.xlsx` (*Marks* and *Events* sheets), `.csv` or
-  `.pdf` (A4 landscape), by default in `Downloads`. Stays open for further exports. Excel needs
+- **EXPORT…:** save a copy as `.xlsx` (*Marks*, *Events* and *Readings* sheets) or
+  `.csv` (every row, readings included), by default in `Downloads`. Stays open for further exports. Excel needs
   `openpyxl`; re-run `pip install -r py_requirements.txt` on older venvs.
 - **DISCARD:** delete the log (click twice) and exit. Exported copies are kept.
 
@@ -354,7 +354,7 @@ The event log records each recording kept or deleted.
 vehicle. Selecting one (mouse or arrow keys) shows the
 same two tables plus session length and UTC times; their columns resize the
 same way as in SESSION LOG. **EXPORT…** (`.xlsx`,
-`.csv`, `.pdf`), **DELETE** (click twice) and **OPEN FOLDER** are available.
+`.csv`), **DELETE** (click twice) and **OPEN FOLDER** are available.
 The card can be resized from the bottom-right grip or maximised (button or
 double-click the title bar). Esc, the close button or CLOSE exits.
 
@@ -397,8 +397,9 @@ file name and the date it was last changed, and has no events.
 - **SAVE FRAME…:** pauses and saves the current frame as PNG (default
   `Downloads`).
 - **EXPORT…** (default `Downloads`): **MP4 video** (copied without re-encoding;
-  takes seconds, plays anywhere; progress in the footer), or **Events — Excel /
-  CSV** (video time first, then the session-log columns).
+  takes seconds, plays anywhere; progress in the footer), or **Marks, events and
+  readings — Excel / CSV** (as a session-log export, with video time first).
+  Greyed out when the recording has none.
 - **DELETE:** click twice within 4 s. Cannot be undone.
 - **OPEN FOLDER:** opens `recordings/`.
 - **Keys:** Space play/pause, ←/→ 3 s, Shift+←/→ 1 s, ↑/↓ select recording,

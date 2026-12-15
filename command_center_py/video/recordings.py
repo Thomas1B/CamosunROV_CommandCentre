@@ -8,7 +8,7 @@
                              was recording, for the readout under the video
     export_mp4(rec, path)    copy the video into an .mp4 (no re-encoding; see below)
     export_mp4_readings(rec, path)  the same, with the sensor-readings box burned in (re-encoded)
-    export_events(rec, path) the recording's events as .csv or .xlsx, with video times
+    export_events(rec, path) the recording's marks, events and readings as .csv or .xlsx, with video times
 """
 
 import csv
@@ -117,9 +117,10 @@ def _mark_summary(r):
     return " · ".join(bits) or "operator mark"
 
 
-def event_rows(recording):
+def event_rows(recording, data=False):
     """Full log rows (dicts with every event-log column) recorded while this file was
-    recording, sorted by video time. Telemetry numbers are converted back to numbers."""
+    recording, sorted by video time. Telemetry numbers are converted back to numbers.
+    data=False: events (every row but DATA); data=True: the DATA rows (readings) only."""
     from command_center_py.logs.event_log import SNAPSHOT_FIELDS
     out = []
     if not LOGS_DIR.is_dir():
@@ -129,7 +130,7 @@ def event_rows(recording):
         try:
             with open(log, newline="", encoding="utf-8-sig") as f:
                 for n, r in enumerate(csv.DictReader(f)):
-                    if r.get("video_file") != name or r.get("tag") == "DATA":   # events only
+                    if r.get("video_file") != name or (r.get("tag") == "DATA") != data:
                         continue
                     t = parse_clock(r.get("video_time", ""))
                     if t is None:
@@ -274,23 +275,26 @@ def export_mp4_readings(recording, path, progress=None, cancel=None):
     return path
 
 def export_events(recording, path):
-    """The recording's events with their video times, as .csv or .xlsx (by the extension).
-    Same columns as the session log, with VIDEO TIME first. Returns the number of events."""
+    """The recording's marks, events and readings with their video times, as .csv or .xlsx
+    (by the extension), like a session-log export: Excel gets Marks, Events and Readings sheets,
+    CSV every row in time order. Same columns as the session log, with VIDEO TIME first.
+    Returns (number of events, number of readings)."""
     from command_center_py.logs.event_log import FIELDS, MARK_COLS, export_xlsx
     rows = event_rows(recording)
+    readings = event_rows(recording, data=True)
     lead = ["video_time"]
     if str(path).lower().endswith(".xlsx"):
         export_xlsx(rows, str(path), recording.vehicle,
                     mark_cols=lead + [c for c in MARK_COLS if c not in ("video_time", "video_file")],
                     event_cols=lead + ["local_time", "utc_offset", "utc_time", "tag", "message"],
-                    title=f"Camosun ROV recording events {recording.path.name}")
+                    title=f"Camosun ROV recording data {recording.path.name}", readings=readings)
     else:
         cols = lead + [c for c in FIELDS if c not in ("video_time", "video_file")]
         with open(path, "w", newline="", encoding="utf-8-sig") as f:   # BOM: Excel shows ° and — right
             w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
             w.writeheader()
-            w.writerows(rows)
-    return len(rows)
+            w.writerows(sorted(rows + readings, key=lambda r: r.get("utc_time", "")))
+    return len(rows), len(readings)
 
 
 def events_for(recording):
