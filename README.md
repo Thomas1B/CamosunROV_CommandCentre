@@ -314,12 +314,12 @@ survives a crash. Exports and saved frames reuse the name.
 | `local_time` | `YYYY-MM-DD HH:MM:SS.mmm` |
 | `utc_offset`, `utc_time` | e.g. `-07:00`, and the same moment in UTC |
 | `tag`, `message` | As on screen (`SYS`, `LINK`, `MARK`, ...) |
-| `depth_m`, `rel_depth_m`, `pressure_kpa`, `water_temp_c`, `internal_temp_c`, `roll_deg`, `pitch_deg`, `yaw_deg`, `heading_deg`, `heading_cardinal`, `battery_v`, `leak` | Telemetry snapshot (`MARK` rows only) |
+| `depth_m`, `rel_depth_m`, `pressure_kpa`, `water_temp_c`, `internal_temp_c`, `roll_deg`, `pitch_deg`, `yaw_deg`, `heading_deg`, `heading_cardinal`, `battery_v`, `camera_tilt_deg`, `gain_pct`, `leak` | Telemetry snapshot (`MARK` and `DATA` rows) |
 | `video_time`, `video_file` | Recording position (`mm:ss`) and file, for events logged while recording |
 
 An operator mark (SQUARE / X) records depth, zeroed depth (if set), pressure,
 temperatures, roll, pitch, yaw (±180°), heading (0–360° and compass point,
-e.g. `SW`), battery voltage and leak (`DRY`, `LEAK` or `NO DATA`).
+e.g. `SW`), battery voltage, camera tilt, thrust gain and leak (`DRY`, `LEAK` or `NO DATA`).
 Unavailable values show `--` on screen and are blank in the file.
 
 ### Leaving the console

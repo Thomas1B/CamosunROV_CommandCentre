@@ -1011,6 +1011,7 @@ class ConsoleWindow(QMainWindow):
                 "roll_deg": r(roll, 2), "pitch_deg": r(pitch, 2), "yaw_deg": r(yaw_pm, 2),
                 "heading_deg": r(hdg, 1), "heading_cardinal": card, "battery_v": r(v, 2),
                 "camera_tilt_deg": self.tilt,   # commanded tilt (the servo has no position feedback)
+                "gain_pct": GAIN_STEPS[self.gain_idx],   # thrust gain setting
                 "leak": leak}
 
     def _log_reading(self, now):

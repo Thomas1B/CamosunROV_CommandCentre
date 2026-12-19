@@ -55,7 +55,8 @@ def lines(r):
             ("ROLL", val("roll_deg", "+.1f", "°")),
             ("PITCH", val("pitch_deg", "+.1f", "°")),
             ("BATTERY", val("battery_v", ".2f", " V")),
-            ("CAM TILT", val("camera_tilt_deg", "+.0f", "°"))]
+            ("CAM TILT", val("camera_tilt_deg", "+.0f", "°")),
+            ("THRUST GAIN", val("gain_pct", ".0f", " %"))]             # thrust gain; -- in logs before v2.3.0
 
 
 def text(r):
@@ -63,7 +64,7 @@ def text(r):
     v = dict(lines(r))
     return (f"DEPTH {v['DEPTH']}  ·  PRESSURE {v['PRESSURE']}  ·  WATER {v['WATER']}  ·  INTERNAL {v['INTERNAL']}\n"
             f"HEADING {v['HEADING']}  ·  ROLL {v['ROLL']}  ·  PITCH {v['PITCH']}  ·  BATTERY {v['BATTERY']}"
-            f"  ·  CAM TILT {v['CAM TILT']}")
+            f"  ·  CAM TILT {v['CAM TILT']}  ·  THRUST GAIN {v['THRUST GAIN']}")
 
 
 def draw_readings(p, rect, r, text=VIEW_TEXT):

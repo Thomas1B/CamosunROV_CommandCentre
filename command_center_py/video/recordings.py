@@ -327,7 +327,7 @@ def readings_for(recording):
     recording, by video time. Numbers are converted back to numbers; empty values are None.
     Empty for recordings made before readings were logged (v2.2.0)."""
     num = ("depth_m", "rel_depth_m", "pressure_kpa", "water_temp_c", "internal_temp_c",
-           "roll_deg", "pitch_deg", "yaw_deg", "heading_deg", "battery_v", "camera_tilt_deg")
+           "roll_deg", "pitch_deg", "yaw_deg", "heading_deg", "battery_v", "camera_tilt_deg", "gain_pct")
     out = []
     if not LOGS_DIR.is_dir():
         return out
